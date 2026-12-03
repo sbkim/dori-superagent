@@ -40,7 +40,11 @@ async function liveNames(exec: Exec): Promise<Set<string>> {
   return names;
 }
 
-/** The `hc run` argv for a spec: labels for grouping, the env through the `env` utility (one argv element per K=V). */
+/**
+ * The `hc run` argv for a spec: labels for grouping, the env through the `env` utility (one argv element per K=V). A
+ * spec's `space` adds `herdr.space`, which shows the terminal in that Herdr.app space as a tab of its own (no
+ * `herdr.tab`, so each lane gets a new one).
+ */
 export function createArgv(spec: CreateSpec, shell: string, name: string | undefined): string[] {
   for (const key of Object.keys(spec.env))
     if (!ENV_KEY.test(key)) throw new Error(`env key ${JSON.stringify(key)} is not a shell variable name`);
@@ -49,6 +53,7 @@ export function createArgv(spec: CreateSpec, shell: string, name: string | undef
     `dori.role=${spec.role}`,
     `dori.name=${spec.name}`,
     ...(spec.role === "lane" ? [`dori.lane=${spec.name}`] : []),
+    ...(spec.space === undefined ? [] : [`herdr.space=${spec.space}`]),
   ];
   return [
     "run",

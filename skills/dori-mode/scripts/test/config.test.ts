@@ -103,6 +103,18 @@ test("runtime is herdr, hc or absent; any other value stops the load with Config
   }
 });
 
+test("hcSpace is an id-shaped word or absent; anything else stops the load, since it rides in hc argv as a label", async () => {
+  const path = join(state.dir, "config.json");
+  await Bun.write(path, JSON.stringify({ hcSpace: "sp28aa8f4768907d408ee1654e64534da2" }));
+  expect((await loadConfig(path, "/home/ana")).hcSpace).toBe("sp28aa8f4768907d408ee1654e64534da2");
+  await Bun.write(path, JSON.stringify({}));
+  expect((await loadConfig(path, "/home/ana")).hcSpace).toBeUndefined();
+  for (const value of ["", "sp 1", "sp=1", "sp1\n", 7, null, ["sp1"]]) {
+    await Bun.write(path, JSON.stringify({ hcSpace: value }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("invalid hcSpace");
+  }
+});
+
 test("hook templates fill each argument separately, so text with spaces or quotes stays one argument", () => {
   const argv = fill(["notify", "--thread", "{thread}", "--text", "{text}"], {
     thread: "chat:1/2",

@@ -142,7 +142,7 @@ const startLane = async (
   const cwd = input.cwd ?? deps.config.defaultCwd;
   await Bun.write(input.brief, preamble);
   const rts = runtimesOf(deps);
-  const group = deps.config.laneWorkspace || undefined;
+  const { laneWorkspace: group, hcSpace: space } = deps.config;
   let hosted: boolean;
   let ref: SessionRef;
   try {
@@ -150,7 +150,7 @@ const startLane = async (
     // #197: the state dir may come from the config file, so the lane gets it absolute (DORI_CONFIG: laneLaunchEnv).
     const env = hosted ? {} : { ...laneEnv(), DORI_STATE_DIR: resolve(deps.config.stateDir) };
     const spec = { name: input.key, role: "lane", container: "tab", cwd, env, model } as const;
-    ref = await rts.lane.create(group === undefined ? spec : { ...spec, group });
+    ref = await rts.lane.create({ ...spec, ...(group ? { group } : {}), ...(space ? { space } : {}) });
   } catch (e) {
     if (e instanceof LaunchError) throw e;
     throw new LaunchError(`session create failed: ${e instanceof Error ? e.message : String(e)}`);

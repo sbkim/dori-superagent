@@ -55,6 +55,8 @@ export type CreateSpec = {
   readonly near?: SessionRef;
   /** The agent's model, for runtimes in AGENT_SESSION_KINDS; a terminal runtime gets it in the start command instead. */
   readonly model?: string;
+  /** hc only: the Herdr.app space the terminal opts into (label `herdr.space`, a new tab there); other runtimes ignore it. */
+  readonly space?: string;
 };
 export type DeliverWhen = "idle" | "working" | "any";
 /** `when`: the status the text may be typed under (hc: --if idle / --if working / none for "any"; "any" still never types into an `unknown` or `shell` session). `force`: type into a blocked agent (hc --force; herdr: no-op). */

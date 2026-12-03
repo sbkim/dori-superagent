@@ -28,6 +28,8 @@ export type DoriConfig = {
   readonly laneRuntime?: RuntimeKind;
   /** Where the lead session lives; absent = the same runtime as `runtime`. Read by lanes to name how they reach the lead. */
   readonly leadRuntime?: RuntimeKind;
+  /** A Herdr.app space id: `launch` labels each hc lane `herdr.space=<id>` so the app shows it there; absent = no label. */
+  readonly hcSpace?: string;
   readonly stateDir: string;
   readonly laneWorkspace: string;
   readonly workspaces: readonly string[];
@@ -128,6 +130,9 @@ const checkRuntime = (name: string, value: unknown, allowed: Readonly<Record<str
     );
 };
 
+// The id rides in `hc run` argv as one `--label herdr.space=<id>` value, so only an id-shaped word is taken.
+const SPACE_ID = /^[A-Za-z0-9._-]+$/;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -185,6 +190,8 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   checkRuntime("runtime", raw.runtime, RUNTIMES);
   checkRuntime("laneRuntime", raw.laneRuntime, LANE_RUNTIMES);
   checkRuntime("leadRuntime", raw.leadRuntime, LANE_RUNTIMES);
+  if (raw.hcSpace !== undefined && !(typeof raw.hcSpace === "string" && SPACE_ID.test(raw.hcSpace)))
+    throw new ConfigError(`invalid hcSpace: expected a Herdr.app space id, got ${JSON.stringify(raw.hcSpace)}`);
   checkSupervision(raw.supervision);
   const merged: DoriConfig = {
     ...base,
