@@ -1,11 +1,12 @@
 /** dori send, presence, inbound and transcribe: the messengers. */
-import { type Command, die, envSlackToken, every, slackAuth } from "./cli-context.ts";
+import { type Command, die, envSlackToken, every, fileSlackAppToken, slackAuth } from "./cli-context.ts";
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { Slack } from "./messenger/slack.ts";
 import { pollSlackInbound, type Inbound } from "./messenger/slack-inbound.ts";
 import { fileMainlineStore, pollSlackMainline, stamping, watchStartedAt } from "./messenger/slack-mainline.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
+import { fileSeenStore, pollGate, printOnce, socketMode, socketUrl, webSocketLine } from "./messenger/slack-socket.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { envInt, fileTgInboundStore, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
 import { formatTelegramInbound } from "./messenger/telegram-line.ts";
@@ -18,6 +19,8 @@ import { realClock, run } from "./run.ts";
 export const messengerErrors = [MessengerError, UnsafeMessageError, TranscriptionError] as const;
 
 const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)";
+/** While the socket is open the poll is only the net under it: once per this many minutes, and once after each reopen. */
+const SOCKET_POLL_MINUTES = 15;
 
 /** One inbound line; the text is cut to keep the line short, since the full message stays where it was sent. */
 const inboundLine = (i: Inbound): string =>
@@ -143,10 +146,12 @@ const telegramInbound = async (stateDir: string, minutes: number): Promise<void>
   );
 };
 
-const inbound: Command = async ({ key, loopMinutes, config }) => {
+const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   const minutes = loopMinutes();
   if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
   if (key !== "slack") die("inbound supports slack or telegram");
+  // Read first: a watch asked to take the push never quietly settles for the poll alone.
+  const appToken = values["socket"] === true ? fileSlackAppToken() : undefined;
   const startedAt = Date.now();
   const auth = slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN));
   const ledger = new ThreadLedger(`${config.stateDir}/slack-threads.json`);
@@ -167,12 +172,35 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
   // The watch counts as running since the last poll the one before it saved, so a DM opened while nothing watched
   // is still new to it.
   const sinceMs = mainline === undefined ? startedAt : watchStartedAt(await mainline.load(), () => startedAt);
-  console.log("INBOUND_READY slack");
-  await every(minutes, async () => {
+  // With the push on, a message both paths bring is printed by whichever brings it first, and only then.
+  const print =
+    appToken === undefined
+      ? (i: Inbound) => console.log(inboundLine(i))
+      : printOnce(fileSeenStore(`${config.stateDir}/slack-seen.json`, warn), (i) => console.log(inboundLine(i)));
+  const poll = async () => {
     // Printed as each line arrives, before its ts is saved: a crash replays at worst what was not printed.
-    if (mainline !== undefined)
-      await pollSlackMainline(slack, mainline, { selfUserId, warn, sinceMs }, (i) => console.log(inboundLine(i)));
-    for (const i of await pollSlackInbound(slack, ledger, { selfUserId, warn })) console.log(inboundLine(i));
+    if (mainline !== undefined) await pollSlackMainline(slack, mainline, { selfUserId, warn, sinceMs }, print);
+    for (const i of await pollSlackInbound(slack, ledger, { selfUserId, warn })) print(i);
+  };
+  if (appToken === undefined) {
+    console.log("INBOUND_READY slack");
+    return await every(minutes, poll);
+  }
+  const socket = socketMode({
+    url: () => socketUrl(new Slack(fetchHttp, realClock, { token: appToken })),
+    open: webSocketLine,
+    sleep: (ms) => Bun.sleep(ms),
+    selfUserId,
+    emit: print,
+    warn,
+    note: (message) => console.log(message),
+  });
+  void socket.run();
+  const due = pollGate(socket, SOCKET_POLL_MINUTES * 60_000);
+  console.log("INBOUND_READY slack socket");
+  // The watch runs until stopped: --loop (default 1 minute) is how often the poll may run, the gate when it does.
+  await every(minutes || 1, async () => {
+    if (due()) await poll();
   });
 };
 

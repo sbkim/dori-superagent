@@ -16,21 +16,23 @@ import { resolveSession } from "../src/session-id.ts";
 import { agentStatus } from "../src/sessions.ts";
 import { startupFailure } from "../src/startup-screen.ts";
 import { workingTimer } from "../src/supervision-observe.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
+import { depsFor, fakeClock, fakeRunner, newWorld, withoutDoriEnv, withState, type World } from "./fakes.ts";
 
 const T0 = Date.parse("2026-11-20T02:00:00.000Z");
 let state: ReturnType<typeof withState>;
 let world: World;
 let host: FakeOmoHost;
+let restoreEnv: () => void;
 beforeEach(() => {
   state = withState();
   world = newWorld();
   host = new FakeOmoHost(join(state.dir, "sessions"));
-  // A home of its own: launch reads the config's home for a Slack token file, and the real ~/.dori may have one.
-  process.env["DORI_CONFIG"] = join(state.dir, "home", "config.json");
+  // Launch reads the home of DORI_CONFIG: the test's own, never the ~/.dori (and its slack-token) of whoever runs it.
+  restoreEnv = withoutDoriEnv();
+  process.env["DORI_CONFIG"] = join(state.dir, "config.json");
 });
 afterEach(() => {
-  delete process.env["DORI_CONFIG"];
+  restoreEnv();
   state.done();
 });
 

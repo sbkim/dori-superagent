@@ -3,16 +3,21 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
 import { launchLane } from "../src/launch.ts";
-import { depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, withoutDoriEnv, withState, type World } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 let state: ReturnType<typeof withState>;
 let world: World;
+let restoreEnv: () => void;
 beforeEach(() => {
   state = withState();
   world = newWorld();
+  restoreEnv = withoutDoriEnv();
 });
-afterEach(() => state.done());
+afterEach(() => {
+  restoreEnv();
+  state.done();
+});
 
 test("a narrow pane that cuts the goal footer short reads STARTUP_OK when the lane's own session holds an active goal", async () => {
   // Given a 31-column pane where omo cut its footer to "Pur...", and omo's session store for the lane's cwd.

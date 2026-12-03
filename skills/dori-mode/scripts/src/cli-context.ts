@@ -4,7 +4,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import type { SlackAuth } from "./messenger/slack.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { runtimesOf } from "./run.ts";
-import { slackToken } from "./slack-token.ts";
+import { slackAppToken, slackToken } from "./slack-token.ts";
 
 export const die = (message: string, code = 1): never => {
   console.error(message);
@@ -21,6 +21,15 @@ export const slackAuth = (token: string): SlackAuth => {
 export const envSlackToken = (): string | undefined => {
   try {
     return slackToken();
+  } catch (e) {
+    return die(e instanceof Error ? e.message : String(e));
+  }
+};
+
+/** The Socket Mode app-level token from its file; no file, or a bad one, ends the command with the reason. */
+export const fileSlackAppToken = (): string => {
+  try {
+    return slackAppToken();
   } catch (e) {
     return die(e instanceof Error ? e.message : String(e));
   }

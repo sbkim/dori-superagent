@@ -60,6 +60,7 @@ The CLI is a thin layer over typed modules you can import in your own scripts:
 | `src/messenger/slack-inbound.ts` | `pollSlackInbound`: threads view, the ledger's threads and unread counts, deduplicated, own messages filtered |
 | `src/messenger/telegram-inbound.ts` | `pollTelegramInbound`: owner-gated `getUpdates` long-poll, persisted offset, DMs and the group gate |
 | `src/messenger/slack-presence.ts` | `slackPresence`: hold a user account active |
+| `src/messenger/slack-socket.ts` | `socketMode`: one Socket Mode connection (hello, ack each envelope, reconnect with backoff); `pollGate`, `printOnce` over `fileSeenStore` for the poll beside it |
 | `src/routing.ts` | `canLaunch`, `idleLaneFor`: the routing checks |
 
 Every module takes its HTTP, clock and timers as arguments. That is how the tests run without the network.
@@ -172,14 +173,18 @@ Keeps the account shown as online until stopped.
 - **Slack, user token:** it opens one web-client-type socket and tickles it every minute. Slack shows a user active only while such a socket is open, and auto-aways an idle one after about 30 minutes.
 - Run one instance per account. Two writers flip each other's presence.
 
-### `dori inbound slack [--loop MIN]`
-Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from four places, each message once:
+### `dori inbound slack [--socket] [--loop MIN]`
+Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from four places, each message once, plus the push with `--socket`:
 - `threads-view`: unread replies in threads the account follows (Slack's own Threads view);
 - `own-thread`: new replies in any thread the Dori posted in, tagged or not;
 - `unread`: DMs, group DMs and channels with unread mentions;
 - `main-line`: what others type into the main line of each DM, group DM and channel the bot is in. Only a bot token has this source: the threads view and the unread counts answer a bot token `not_allowed_token_type`, so without it a message typed into a DM never arrives. Each conversation is read from the ts kept in `<stateDir>/slack-history.json`, which moves only after its line is out. A conversation that existed before the watch last polled is met at its newest message, so nothing old is replayed; one created since then, before or after a restart, a new DM for one, is read from its start, so its first message arrives. While the watch runs, a deleted or damaged file costs nothing the watch already read through.
 
 The Dori's own messages and bot messages are skipped. A message an app helped someone compose (`Sent using Claude`) carries that app's id and its author's: it is the author's. Every message the Dori posts records its thread in `<stateDir>/slack-threads.json`, whichever helper sends it, so a guest's untagged reply under a root posted with a raw API call is still found. The ledger is read again on every poll, so a thread opened while the watch runs is walked too.
+
+- `socket` (with `--socket` only): what Slack pushes over Socket Mode, printed as it arrives: a message in a DM, group DM or channel the bot is in, a thread reply included (it keeps its thread), by the same rules (no own, bot or subtype messages; an edit is a subtype). The watch takes a one-use URL from `apps.connections.open` with the app-level token, waits for `hello`, prints each message and then acks its envelope (a crash in between makes Slack resend it, which the dedupe below absorbs). On `disconnect`, a closed socket or a URL that cannot be had, it opens a fresh one after a backoff of 1 s, doubling while sockets fail before `hello`, up to 60 s.
+
+With `--socket` the poll above still runs in the same process as the push's fallback: on every `--loop` tick (default 1 minute) while no socket is open, once on the first tick after a socket opens or reopens (for what came in while none was), and otherwise every 15 minutes, which bounds what a socket that silently stopped delivering can hold back. A message both bring is printed once, by whichever brings it first: the printed `channel:ts` keys (the newest 2000) are kept in `<stateDir>/slack-seen.json`, so a restart does not print them again. A socket that opens prints `slack socket open`, and one Slack replaces prints `slack socket: Slack asked for a fresh socket (<reason>)`; neither starts with `INBOUND` or `WARN`. A socket that closes on its own, or an `apps.connections.open` that fails, is a `WARN` line, told once per watch. `--socket` runs until it is stopped. The app-level token (`xapp-`, scope `connections:write`) is read only from a file, never from a variable: the one `DORI_SLACK_APP_TOKEN_FILE` names, else `slack-app-token` next to the config. The file must be a regular file you own, `chmod 600`, and resolve inside that home (no flag lets one outside it in), and must hold an `xapp-` token. With no such file the watch exits 1 with `NO_SLACK_APP_TOKEN: ...`; a bad one exits 1 naming the path and the reason, never the token. Without `--socket` nothing above changes.
 
 A bot token prints two `WARN` lines once at start, one each for the threads view and the unread counts it cannot read: that is expected. A `WARN` on a later poll names what refused, a conversation the bot was removed from or a token that stopped working, so watch `^(INBOUND|WARN)` and not `^INBOUND` alone.
 
