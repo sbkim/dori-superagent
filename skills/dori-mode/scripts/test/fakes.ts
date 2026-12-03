@@ -130,6 +130,19 @@ export const withState = (): { dir: string; done: () => void } => {
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
 };
 
+/**
+ * Clears every DORI_* variable for one test and returns what puts them back. A suite run from a Dori home or lane
+ * inherits its config, state dir and token file, and launch would read that home instead of the test's own.
+ */
+export const withoutDoriEnv = (): (() => void) => {
+  const saved = Object.entries(process.env).filter(([k]) => k.startsWith("DORI_"));
+  for (const [k] of saved) delete process.env[k];
+  return () => {
+    for (const k of Object.keys(process.env)) if (k.startsWith("DORI_")) delete process.env[k];
+    for (const [k, v] of saved) process.env[k] = v;
+  };
+};
+
 export const depsFor = (w: World, clock: Clock, stateDir: string, patch: Partial<DoriConfig> = {}): FlowDeps => {
   const config: DoriConfig = {
     ...defaultConfig("/home/test"),
