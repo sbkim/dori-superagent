@@ -7,7 +7,6 @@ export type LedgerThread = { readonly channel: string; readonly rootTs: string; 
 
 export class ThreadLedger {
   private threads = new Map<string, LedgerThread>();
-  private loaded = false;
 
   constructor(private readonly file: string) {}
 
@@ -15,12 +14,24 @@ export class ThreadLedger {
     return `${channel}:${rootTs}`;
   }
 
-  async load(): Promise<void> {
-    if (this.loaded) return;
-    const f = Bun.file(this.file);
-    if (await f.exists())
-      for (const t of (await f.json()) as LedgerThread[]) this.threads.set(this.key(t.channel, t.rootTs), t);
-    this.loaded = true;
+  /**
+   * What the file holds now, merged in. Every `dori send` is its own process writing this same file, so a watch that
+   * read it once never hears a thread opened after it started; whichever side read further through a thread keeps its
+   * place.
+   */
+  private async load(): Promise<void> {
+    let disk: LedgerThread[];
+    try {
+      disk = JSON.parse(await Bun.file(this.file).text()) as LedgerThread[];
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw e;
+    }
+    for (const t of disk) {
+      const k = this.key(t.channel, t.rootTs);
+      const mine = this.threads.get(k);
+      if (!mine || tsAfter(t.seenTs, mine.seenTs)) this.threads.set(k, t);
+    }
   }
 
   private async save(): Promise<void> {
