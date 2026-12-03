@@ -20,6 +20,16 @@ Write the brief like a careful prompt:
 - what not to touch;
 - how and when to report.
 
+**Pick the lane's model by the weight of the job.** `--model provider/model:level` chooses it for one lane, and omo in a herdr or hc lane reads the `:level` suffix as the reasoning effort (for `omo-host` lanes, `omo host session open` documents only `provider/model`). The names below are examples; `omo --list-models` shows what the machine has.
+
+| The work | Model | Example |
+|---|---|---|
+| money, safety, or a design that spans several modules | the top model, high | `anthropic-subscription/claude-opus-5-5:high` |
+| an ordinary feature, docs, tests | an upper-middle model, high | `anthropic-subscription/claude-sonnet-5-5:high` |
+| simple or repetitive work | a cheap model | `zai/glm-5.3` |
+
+The top model for every lane is waste: a lane does most of its work itself, on its main model, and most jobs do not need the best one. That same model also judges the scope, checks its own diff and builds the evidence for its done claim, so go up a tier when that judgement is heavy. Keep `defaultModel` in the config on the middle tier (the built-in default is a top model). The models of the lane's own subtasks are not chosen here: omo's category routing sets them.
+
 **Why the `Done =` line has to be checkable:** the watcher closes lanes on its own, so it can only trust what it can read back itself. `launch` and `adopt` refuse any signal outside this list. Signals are joined with `;`, and every one has to pass.
 
 | Signal | Passes when |

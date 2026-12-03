@@ -117,6 +117,37 @@ test("hcSpace is an id-shaped word or absent; anything else stops the load, sinc
   }
 });
 
+test("hcSpaces maps folders to space ids, with ~ expanded against the home", async () => {
+  const path = join(state.dir, "config.json");
+  await Bun.write(path, JSON.stringify({ hcSpaces: { "~/code/shop": "sp-shop", "/srv/tools": "sp.c_1-2" } }));
+  expect((await loadConfig(path, "/home/ana")).hcSpaces).toEqual({
+    "/home/ana/code/shop": "sp-shop",
+    "/srv/tools": "sp.c_1-2",
+  });
+  await Bun.write(path, JSON.stringify({}));
+  expect((await loadConfig(path, "/home/ana")).hcSpaces).toBeUndefined();
+});
+
+test("a hcSpaces entry that names no absolute folder or no id-shaped space stops the load and is named", async () => {
+  const path = join(state.dir, "config.json");
+  for (const [value, named] of [
+    [null, "invalid hcSpaces:"],
+    [["sp1"], "invalid hcSpaces:"],
+    ["sp1", "invalid hcSpaces:"],
+    [{ "": "sp1" }, 'invalid hcSpaces folder ""'],
+    [{ "code/app": "sp1" }, 'invalid hcSpaces folder "code/app"'],
+    [{ "/a": "" }, 'invalid hcSpaces["/a"]'],
+    [{ "/a": "sp 1" }, 'invalid hcSpaces["/a"]'],
+    [{ "/a": 7 }, 'invalid hcSpaces["/a"]'],
+    [{ "/a": "sp1", "/b": null }, 'invalid hcSpaces["/b"]'],
+  ] as const) {
+    await Bun.write(path, JSON.stringify({ hcSpaces: value }));
+    const load = loadConfig(path, "/home/ana");
+    await expect(load).rejects.toBeInstanceOf(ConfigError);
+    await expect(load).rejects.toThrow(named);
+  }
+});
+
 test("hook templates fill each argument separately, so text with spaces or quotes stays one argument", () => {
   const argv = fill(["notify", "--thread", "{thread}", "--text", "{text}"], {
     thread: "chat:1/2",
