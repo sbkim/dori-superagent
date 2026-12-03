@@ -50,7 +50,9 @@ Record the choice. With a user token, set `DORI_SLACK_TOKEN` and `DORI_SLACK_COO
 
 ## 3. Bot
 
-Finish every login in the browser. Create the bot with agent-messenger and finish its setup. Then give it its avatar: the default is `assets/dori-avatar.png` in this skill, and the owner can swap in any image.
+Finish every login in the browser. Create the bot with agent-messenger and finish its setup. Then give it its avatar: the default is `assets/dori-avatar.png` in this skill, and the owner can swap in any image. On a machine with no display, no browser opens: hand the owner each step that takes one and wait.
+
+- **Slack, bot token**: at api.slack.com/apps, **Create New App** → **From an app manifest**, pasting `assets/slack-app-manifest.yml` from this skill (it asks for the scopes `dori` and its read receipt use), then **OAuth & Permissions** → **Install to Workspace** for the `xoxb-` token. Those pages take the owner's Slack sign-in, so on any machine the owner may be the one to open them: give them the manifest and the two steps, and take the token as a `slack-token` file next to `config.json` (`chmod 600`), never as text in a thread.
 
 - **Telegram**: @BotFather → `/setuserpic` → pick the bot → send the image.
 - **Discord**: Developer Portal → your application → **General Information** → App Icon, and **Bot** → Icon.

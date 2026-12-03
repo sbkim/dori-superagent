@@ -1,0 +1,29 @@
+_metadata:
+  major_version: 2
+  minor_version: 1
+display_information:
+  name: Dori
+  description: Takes its owner's requests, runs the work in agent sessions and reports back
+  background_color: "#1F2A44"
+features:
+  bot_user:
+    display_name: Dori
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+      - channels:history
+      - channels:read
+      - groups:history
+      - groups:read
+      - im:history
+      - im:read
+      - mpim:history
+      - mpim:read
+      - reactions:write
+      - files:write
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
