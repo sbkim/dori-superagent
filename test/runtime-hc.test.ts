@@ -64,6 +64,19 @@ describe("create / start / createGroup", () => {
     ]);
   });
 
+  test("a space adds herdr.space after the dori labels, never herdr.tab, so Herdr.app opens a tab of its own", async () => {
+    const { fake, rt } = rig({}, SH);
+    await rt.create({ ...lane, space: "sp28aa8f4768907d408ee1654e64534da2" });
+    const run = fake.calls[1] ?? [];
+    expect(run.flatMap((a, i) => (run[i - 1] === "--label" ? [a] : []))).toEqual([
+      "dori.group=g1",
+      "dori.role=lane",
+      "dori.name=Lane K",
+      "dori.lane=Lane K",
+      "herdr.space=sp28aa8f4768907d408ee1654e64534da2",
+    ]);
+  });
+
   test("start sends the command into the shell with no status gate", async () => {
     const { fake, rt } = rig({ t1: terminal({ status: null, reported: false }) });
     await rt.start(T1, "omo --x 'a b'");
