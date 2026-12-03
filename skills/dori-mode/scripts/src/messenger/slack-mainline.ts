@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { MessengerError } from "./http.ts";
+import { fromOtherSlackIdentity } from "./slack-identity.ts";
 import type { Inbound, InboundOptions } from "./slack-inbound.ts";
 import type { Slack } from "./slack.ts";
 import { tsAfter } from "./thread-ledger.ts";
@@ -78,6 +79,8 @@ type Msg = {
   user?: string;
   text?: string;
   bot_id?: string;
+  app_id?: string;
+  bot_profile?: { app_id?: string };
   subtype?: string;
 };
 type Conversation = { id?: string; created?: number; is_im?: boolean; is_mpim?: boolean; is_member?: boolean };
@@ -143,17 +146,9 @@ export const pollSlackMainline = async (
       if (tsAfter(newest, from ?? "0")) seen[channel] = newest;
       if (from === undefined) continue;
       for (const m of messages) {
-        // Joins, renames and the other events of a conversation carry a subtype, as a thread broadcast does, which
-        // the own-thread walk already brings as the reply it is. A message an app helped someone compose carries
-        // that app's id but no bot id: it is its author's.
-        if (
-          !m.ts ||
-          m.subtype !== undefined ||
-          !tsAfter(m.ts, from) ||
-          !m.user ||
-          m.user === opts.selfUserId ||
-          m.bot_id
-        )
+        // The same people and agents `own-thread` delivers, by the same rule. A thread broadcast is left to that
+        // walk, which brings it as the reply it is: met here too, it would be printed twice.
+        if (!m.ts || m.subtype === "thread_broadcast" || !tsAfter(m.ts, from) || !fromOtherSlackIdentity(m, opts))
           continue;
         emit({ source: "main-line", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
       }

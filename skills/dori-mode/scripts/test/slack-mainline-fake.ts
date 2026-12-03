@@ -12,7 +12,15 @@ export const SINCE_MS = 1_500_000_000_000;
 /** A conversation Slack created after that, in seconds. */
 export const CREATED_AFTER_START = 1_600_000_000;
 
-export type Msg = { ts: string; user?: string; text?: string; bot_id?: string; app_id?: string; subtype?: string };
+export type Msg = {
+  ts: string;
+  user?: string;
+  text?: string;
+  bot_id?: string;
+  app_id?: string;
+  bot_profile?: { app_id?: string };
+  subtype?: string;
+};
 export type Conversation = { id: string; im?: boolean; member?: boolean; created?: number };
 
 export const msg = (ts: string, fields: Partial<Msg> = {}): Msg => ({ ts, user: OTHER, text: `m ${ts}`, ...fields });

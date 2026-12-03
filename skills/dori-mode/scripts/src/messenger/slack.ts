@@ -15,6 +15,7 @@ const FORM_METHODS: ReadonlySet<string> = new Set([
   "conversations.replies",
   "conversations.list",
   "files.getUploadURLExternal",
+  "bots.info",
 ]);
 
 const asForm = (params: Record<string, unknown>): string =>

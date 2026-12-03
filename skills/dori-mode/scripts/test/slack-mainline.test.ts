@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { MessengerError } from "../src/messenger/http.ts";
 import { CREATED_AFTER_START, memoryStore, msg, OTHER, poll, SELF } from "./slack-mainline-fake.ts";
 
-test("returns what others typed after the stored ts, oldest first", async () => {
+test("returns what other people and agents typed after the stored ts, oldest first", async () => {
   const got = await poll(
     {
       conversations: [{ id: "D1", im: true }],
@@ -13,7 +13,7 @@ test("returns what others typed after the stored ts, oldest first", async () => 
           msg("101.000000", { text: "first" }),
           msg("102.000000", { user: SELF }),
           msg("103.000000", { subtype: "channel_join" }),
-          msg("104.000000", { bot_id: "B1", app_id: "A1" }),
+          msg("104.000000", { text: "an agent", bot_id: "B_OTHER", app_id: "A_OTHER" }),
           msg("105.000000", { text: "second" }),
           msg("106.000000", { subtype: "thread_broadcast" }),
         ],
@@ -23,8 +23,30 @@ test("returns what others typed after the stored ts, oldest first", async () => 
   );
   expect(got.lines).toEqual([
     { source: "main-line", channel: "D1", ts: "101.000000", threadTs: undefined, user: OTHER, text: "first" },
+    { source: "main-line", channel: "D1", ts: "104.000000", threadTs: undefined, user: OTHER, text: "an agent" },
     { source: "main-line", channel: "D1", ts: "105.000000", threadTs: undefined, user: OTHER, text: "second" },
   ]);
+});
+
+test("the Dori's own bot and app identities are skipped in the main line, as in its own threads", async () => {
+  const got = await poll(
+    {
+      conversations: [{ id: "D1", im: true }],
+      history: {
+        D1: [
+          msg("101.000000", { user: "U_SELF_BOT", bot_id: "B_SELF", app_id: "A_SELF" }),
+          msg("102.000000", { app_id: "A_SELF" }),
+          msg("103.000000", { bot_profile: { app_id: "A_SELF" } }),
+          msg("104.000000", { text: "a person" }),
+        ],
+      },
+    },
+    memoryStore({ D1: "100.000000" }),
+    undefined,
+    { selfBotId: "B_SELF", selfAppId: "A_SELF" },
+  );
+  expect(got.lines.map((l) => [l.ts, l.text])).toEqual([["104.000000", "a person"]]);
+  expect(got.store.load()).toEqual({ D1: "104.000000" });
 });
 
 test("a message an app helped someone compose is its author's", async () => {
@@ -42,7 +64,9 @@ test("reads a conversation through its newest message, the skipped ones too", as
   const got = await poll(
     {
       conversations: [{ id: "D1", im: true }],
-      history: { D1: [msg("101.000000"), msg("102.000000", { user: SELF }), msg("103.000000", { bot_id: "B1" })] },
+      history: {
+        D1: [msg("101.000000"), msg("102.000000", { user: SELF }), msg("103.000000", { subtype: "channel_join" })],
+      },
     },
     memoryStore({ D1: "100.000000" }),
   );
