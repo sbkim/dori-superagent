@@ -48,9 +48,13 @@ Ask which mode, give the trade-off as a short list, and wait for the choice:
 
 Record the choice. With a user token, set `DORI_SLACK_TOKEN` and `DORI_SLACK_COOKIE` (the `d` cookie from that member's browser session). With a bot token, set `DORI_SLACK_TOKEN` to the `xoxb-` token. If you run a second Dori home on the same machine, also write that home's token to `slack-token` next to its `config.json` (`chmod 600`): `dori launch` then hands its lanes the file's path, never the token (see `dori launch` in `scripts.md`).
 
+A token kept in a file is read only when `DORI_SLACK_TOKEN_FILE` names that file, and only `dori launch` finds the `slack-token` next to its config on its own. So with a token file, put `DORI_SLACK_TOKEN_FILE=<that path>` in front of your own `dori send slack`, `dori inbound slack` and `dori boot`, in the monitors' commands too.
+
 ## 3. Bot
 
-Finish every login in the browser. Create the bot with agent-messenger and finish its setup. Then give it its avatar: the default is `assets/dori-avatar.png` in this skill, and the owner can swap in any image.
+Finish every login in the browser. Create the bot with agent-messenger and finish its setup. Then give it its avatar: the default is `assets/dori-avatar.png` in this skill, and the owner can swap in any image. On a machine with no display, no browser opens: hand the owner each step that takes one and wait.
+
+- **Slack, bot token**: at api.slack.com/apps, **Create New App** → **From an app manifest**, pasting `assets/slack-app-manifest.yml` from this skill (it asks for the scopes `dori` and its read receipt use), then **OAuth & Permissions** → **Install to Workspace** for the `xoxb-` token. Those pages take the owner's Slack sign-in, so on any machine the owner may be the one to open them: give them the manifest and the two steps, and take the token as a `slack-token` file next to `config.json` (`chmod 600`), never as text in a thread.
 
 - **Telegram**: @BotFather → `/setuserpic` → pick the bot → send the image.
 - **Discord**: Developer Portal → your application → **General Information** → App Icon, and **Bot** → Icon.
@@ -80,7 +84,7 @@ Arm these as persistent monitors in your own session:
 | dead panes | `dori dead-panes --loop 3` | `^(DEAD_PANE\|UNRECOGNISED_PANE)` |
 | host guard | `dori guard --loop 1` | `^HOST_GUARD` |
 | freshness | `dori freshness --loop 5` | `^(NUDGED\|POSTED\|NO-REPORT\|PENDING-REPORT\|STALE-REPORT\|STALLED\|JOURNAL-ERROR\|WORKING-WHILE-PAUSED)` |
-| Slack inbound (Slack only) | `dori inbound slack --loop 1` | `^INBOUND` |
+| Slack inbound (Slack only) | `dori inbound slack --loop 1` | `^(INBOUND\|WARN)` |
 | Telegram inbound (Telegram only) | `DORI_TELEGRAM_TOKEN=… DORI_TELEGRAM_OWNER_ID=… dori inbound telegram --loop 1` | `^INBOUND` |
 | presence (optional) | `dori presence slack` or `dori presence discord` | `^PRESENCE_READY` |
 
