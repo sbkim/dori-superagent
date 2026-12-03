@@ -43,7 +43,7 @@ Needs: bun 1.3+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`close
 | `supervision` | no ceilings by default (set wallMinutes, tokens or costUsd to enable); hung after 20 min | `freshness`, `launch`, `close` (see Supervision below) |
 | `repoIdentities` | none | `verify-pr`, `launch` footer: expected Git name and email per `owner/repo` (keys match without case) |
 
-Hooks are argv templates for your messenger CLI. `{thread}`, `{text}` and `{key}` are filled into each argument separately, so the text stays one argument whatever it contains.
+Hooks are argv templates for your messenger CLI. `{thread}`, `{text}` and `{key}` are filled into each argument separately, so the text stays one argument whatever it contains. A Slack thread is `slack:<channel>/<ts>`, while `dori send slack` takes the channel (`--to`) and the ts (`--thread`) apart, so a Slack hook is a one-line wrapper that splits the ref and calls `dori send slack`; a Telegram thread is the bare chat id and needs no split.
 
 ## Library modules
 
