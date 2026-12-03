@@ -172,12 +172,15 @@ Keeps the account shown as online until stopped.
 - Run one instance per account. Two writers flip each other's presence.
 
 ### `dori inbound slack [--loop MIN]`
-Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from three places, each message once:
+Prints `INBOUND <source> <channel> <thread> <ts> <user> <text>`. It reads from four places, each message once:
 - `threads-view`: unread replies in threads the account follows (Slack's own Threads view);
 - `own-thread`: new replies in any thread the Dori posted in, tagged or not;
-- `unread`: DMs, group DMs and channels with unread mentions.
+- `unread`: DMs, group DMs and channels with unread mentions;
+- `main-line`: what others type into the main line of each DM, group DM and channel the bot is in. Only a bot token has this source: the threads view and the unread counts answer a bot token `not_allowed_token_type`, so without it a message typed into a DM never arrives. Each conversation is read from the ts kept in `<stateDir>/slack-history.json`, which moves only after its line is out; a conversation met for the first time starts at its newest message, so nothing old is replayed.
 
-The Dori's own messages and bot messages are skipped. Every message the Dori posts records its thread in `<stateDir>/slack-threads.json`, whichever helper sends it, so a guest's untagged reply under a root posted with a raw API call is still found.
+The Dori's own messages and bot messages are skipped. A message an app helped someone compose (`Sent using Claude`) carries that app's id and its author's: it is the author's. Every message the Dori posts records its thread in `<stateDir>/slack-threads.json`, whichever helper sends it, so a guest's untagged reply under a root posted with a raw API call is still found. The ledger is read again on every poll, so a thread opened while the watch runs is walked too.
+
+A bot token prints two `WARN` lines once at start, one each for the threads view and the unread counts it cannot read: that is expected. A `WARN` on a later poll names what refused, a conversation the bot was removed from or a token that stopped working, so watch `^(INBOUND|WARN)` and not `^INBOUND` alone.
 
 ### `dori inbound telegram [--loop MIN]`
 Prints `INBOUND <source> <chat> <thread> <update-id> mid=<message_id> <from> <text>[ file=<kind>:<file_id>]`, keeping Slack's field order — `source` is `dm`, `topic`, `edit:dm` or `edit:topic`. `mid=<message_id>` is always present (never optional, so later fields never shift; `-` when unknown) and names the Telegram message behind the line: a new message and the edits that replace it share the same `mid=`, so a consumer can pair an edit with the original line. A media message appends ` file=<kind>:<file_id>` (voice, audio, video, video_note, animation, document, photo); the line carries the `file_id`, which a caller can pass to Telegram's `getFile`. Live-location shares arrive as a stream of edits carrying only coordinates — those are dropped, not one line each. The corrupt-offset WARN prints to stdout, like every other inbound WARN. Without `--loop` the command is exactly one poll and returns, productive or not. Long-polls `getUpdates`:
