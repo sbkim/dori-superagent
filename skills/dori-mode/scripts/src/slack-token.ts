@@ -26,7 +26,7 @@ type Uid = number | undefined;
  * and owner-only (no group or other bits). The mode and owner are POSIX checks: on Windows stat reports 0666 or 0444 and
  * no uid, so there the NTFS ACL is the owner's job and boot says so (WIN32_ACL_NOTICE).
  */
-const readTokenFile = (path: string, platform: string, uid: Uid): string => {
+const readTokenFile = (path: string, platform: string, uid: Uid, label = "DORI_SLACK_TOKEN_FILE"): string => {
   // `path` is already resolved (see tokenFileToRead). POSIX opens it as-is with O_NOFOLLOW, so a link put at that name
   // after it was resolved is refused, never followed.
   const posix = platform !== "win32";
@@ -34,26 +34,26 @@ const readTokenFile = (path: string, platform: string, uid: Uid): string => {
   try {
     fd = openSync(path, constants.O_RDONLY | (posix ? constants.O_NONBLOCK | constants.O_NOFOLLOW : 0));
   } catch {
-    throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} cannot be read`);
+    throw new TokenFileError(`${label} ${path} cannot be read`);
   }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile()) throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} is not a regular file`);
+    if (!st.isFile()) throw new TokenFileError(`${label} ${path} is not a regular file`);
     if (platform !== "win32") {
       if (uid !== undefined && st.uid !== uid)
-        throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} is owned by uid ${st.uid}, not by this user (${uid})`);
+        throw new TokenFileError(`${label} ${path} is owned by uid ${st.uid}, not by this user (${uid})`);
       if ((st.mode & 0o077) !== 0)
         throw new TokenFileError(
-          `DORI_SLACK_TOKEN_FILE ${path} is open to group or others (mode ${(st.mode & 0o777).toString(8)}); chmod 600 it`,
+          `${label} ${path} is open to group or others (mode ${(st.mode & 0o777).toString(8)}); chmod 600 it`,
         );
     }
     let value: string;
     try {
       value = readFileSync(fd, "utf8").trim();
     } catch {
-      throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} cannot be read`);
+      throw new TokenFileError(`${label} ${path} cannot be read`);
     }
-    if (!value) throw new TokenFileError(`DORI_SLACK_TOKEN_FILE ${path} is empty`);
+    if (!value) throw new TokenFileError(`${label} ${path} is empty`);
     return value;
   } finally {
     closeSync(fd);
@@ -74,6 +74,43 @@ export const slackToken = (
   if (token) return token;
   const path = tokenFileToRead(env, configFile);
   return path ? readTokenFile(path, platform, uid) : undefined;
+};
+
+/** The app-level token file Socket Mode reads next to the config when DORI_SLACK_APP_TOKEN_FILE is not set. */
+export const APP_TOKEN_FILE_NAME = "slack-app-token";
+export const APP_TOKEN_FILE_VAR = "DORI_SLACK_APP_TOKEN_FILE";
+/** The first word of the error when there is no app-level token file at all. */
+export const NO_SLACK_APP_TOKEN = "NO_SLACK_APP_TOKEN";
+
+/**
+ * The app-level token (`xapp-`) that opens a Socket Mode connection, read only from a file: the one
+ * DORI_SLACK_APP_TOKEN_FILE names, else this home's slack-app-token. There is no variable holding the token itself, since
+ * hc puts a session's env on its command line (#200). The file must resolve inside this home (no flag lets one outside
+ * in: no lane is ever handed this token) and pass the same checks as the bot token's file. No file is a TokenFileError
+ * starting NO_SLACK_APP_TOKEN, never read as no push.
+ */
+export const slackAppToken = (
+  env: Env = process.env,
+  platform: string = process.platform,
+  uid: Uid = process.getuid?.(),
+  configFile: string = configPath(),
+): string => {
+  const home = homeOf(configFile);
+  const named = env[APP_TOKEN_FILE_VAR];
+  const own = join(home, APP_TOKEN_FILE_NAME);
+  if (!named && !existsSync(own))
+    throw new TokenFileError(
+      `${NO_SLACK_APP_TOKEN}: write the app-level token (xapp-...) to ${own} (chmod 600), or name its file in ${APP_TOKEN_FILE_VAR}`,
+    );
+  const file = real(named ? (isAbsolute(named) ? named : `${process.cwd()}${sep}${named}`) : own);
+  if (!inside(home, file))
+    throw new TokenFileError(
+      `${APP_TOKEN_FILE_VAR} ${file} is outside this home (${home}), so it may be another home's`,
+    );
+  const token = readTokenFile(file, platform, uid, APP_TOKEN_FILE_VAR);
+  if (!token.startsWith("xapp-"))
+    throw new TokenFileError(`${APP_TOKEN_FILE_VAR} ${file} does not hold an app-level token (xapp-...)`);
+  return token;
 };
 
 /** Set by launch beside DORI_SLACK_TOKEN_FILE to the same string: the path a lane gets is already resolved. */
