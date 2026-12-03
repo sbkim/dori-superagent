@@ -2,8 +2,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import type { RuntimeKind, TerminalKind } from "../../../../src/runtime/types.ts";
+import { ConfigError, expandHome, isRecord } from "./config-values.ts";
+import { type SpaceSettings, spaceSettings } from "./lane-placement.ts";
 import type { SupervisionOptions } from "./supervision-observe.ts";
 import type { CommitIdentity } from "./verify-pr-check.ts";
+
+export { ConfigError, expandHome };
 
 export type ArgvTemplate = readonly string[];
 
@@ -21,15 +25,13 @@ export type GuardThresholds = {
   readonly panesMax: number;
 };
 
-export type DoriConfig = {
+export type DoriConfig = SpaceSettings & {
   /** Where new sessions open; absent = detected (see run.ts runtimeChoice). */
   readonly runtime?: TerminalKind;
   /** Where new lanes open; absent = the same runtime as `runtime`. `omo-host` runs each lane inside omo's shared host. */
   readonly laneRuntime?: RuntimeKind;
   /** Where the lead session lives; absent = the same runtime as `runtime`. Read by lanes to name how they reach the lead. */
   readonly leadRuntime?: RuntimeKind;
-  /** A Herdr.app space id: `launch` labels each hc lane `herdr.space=<id>` so the app shows it there; absent = no label. */
-  readonly hcSpace?: string;
   readonly stateDir: string;
   readonly laneWorkspace: string;
   readonly workspaces: readonly string[];
@@ -92,9 +94,6 @@ export const defaultConfig = (home = homedir()): DoriConfig => ({
 
 export const configPath = (): string => process.env["DORI_CONFIG"] ?? join(homedir(), ".dori", "config.json");
 
-export const expandHome = (path: string, home = homedir()): string =>
-  path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
-
 const isIdentity = (value: unknown): value is CommitIdentity => {
   const v = value as { name?: unknown; email?: unknown } | null;
   return (
@@ -117,8 +116,6 @@ const repoIdentities = (value: unknown): Record<string, CommitIdentity> =>
         ),
       );
 
-export class ConfigError extends Error {}
-
 const RUNTIMES: Readonly<Record<TerminalKind, true>> = { herdr: true, hc: true };
 const LANE_RUNTIMES: Readonly<Record<RuntimeKind, true>> = { ...RUNTIMES, "omo-host": true };
 const checkRuntime = (name: string, value: unknown, allowed: Readonly<Record<string, true>>): void => {
@@ -129,12 +126,6 @@ const checkRuntime = (name: string, value: unknown, allowed: Readonly<Record<str
         .join(" or ")}, got ${JSON.stringify(value)}`,
     );
 };
-
-// The id rides in `hc run` argv as one `--label herdr.space=<id>` value, so only an id-shaped word is taken.
-const SPACE_ID = /^[A-Za-z0-9._-]+$/;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const SUPERVISION_KEYS = new Set([
   "hungAfterMinutes",
@@ -190,12 +181,11 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   checkRuntime("runtime", raw.runtime, RUNTIMES);
   checkRuntime("laneRuntime", raw.laneRuntime, LANE_RUNTIMES);
   checkRuntime("leadRuntime", raw.leadRuntime, LANE_RUNTIMES);
-  if (raw.hcSpace !== undefined && !(typeof raw.hcSpace === "string" && SPACE_ID.test(raw.hcSpace)))
-    throw new ConfigError(`invalid hcSpace: expected a Herdr.app space id, got ${JSON.stringify(raw.hcSpace)}`);
   checkSupervision(raw.supervision);
   const merged: DoriConfig = {
     ...base,
     ...raw,
+    ...spaceSettings(raw, home),
     guard: { ...base.guard, ...raw.guard },
     hooks: { ...base.hooks, ...raw.hooks },
     repoIdentities: repoIdentities(raw.repoIdentities),

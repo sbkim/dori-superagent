@@ -24,7 +24,22 @@ hc --skill                          # load its skill unless it is already in you
 
 `notes = false` stops hc from typing notes into a parent agent on its own, so the Dori's own sends are the only text that reaches a lane. With both installed, the Dori runs on hc unless `"runtime": "herdr"` is set in step 4; with only one on PATH, it uses that one.
 
-To see the lanes in Herdr.app (the desktop app), set `hcSpace` in step 4 to the id of the app space they should open in. The app shows a terminal started with hc only when it carries the label `herdr.space=<id>`; with `hcSpace` set, `dori launch` gives each new lane that label, and no `herdr.tab`, so every lane gets a tab of its own in that space. The id differs per machine: open a terminal from the app in that space and read its `herdr.space` label with `hc get <t>`.
+To see the lanes in Herdr.app (the desktop app), set `hcSpace` in step 4 to the id of the app space they should open in. The app shows a terminal started with hc only when it carries the label `herdr.space=<id>`; with `hcSpace` set, `dori launch` gives each new lane that label, and no `herdr.tab`, so every lane gets a tab of its own in that space. The id differs per machine: `herdr-app ls` prints the open app's spaces with their `id`, `name` and `folder` (or read the `herdr.space` label of a terminal the app opened in that space, `hc get <t>`).
+
+For a space per project, also set `hcSpaces`, a map of project folder to space id; `hcSpace` stays the space for everything else:
+
+```json
+"hcSpace": "<id of the Dori's own space>",
+"hcSpaces": { "~/code/shop": "<id of the shop space>" }
+```
+
+A lane goes to a project's space when its repo's main checkout is that folder or lies under it, so its worktrees go there too (the rules are in `scripts.md`). A project that has no space yet gets one, with the app open:
+
+```sh
+herdr-app do space.new '{"name":"Shop","folder":"/Users/ana/code/shop","focus":false}'
+```
+
+It prints `{ "space", "tab", "terminal" }`: `space` is the id to put in `hcSpaces`, and the new space's first tab holds one shell. `dori launch` never creates a space and never calls the app.
 
 ## 2. Messenger
 

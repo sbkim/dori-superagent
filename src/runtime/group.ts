@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
-const realOrResolved = (path: string): string => {
+/** `path` made absolute and resolved through its links; a path that does not exist yet stays as resolved. */
+export const realOrResolved = (path: string): string => {
   const resolved = resolve(path);
   try {
     return realpathSync(resolved);
