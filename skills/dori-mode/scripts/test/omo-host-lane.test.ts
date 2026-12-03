@@ -26,8 +26,13 @@ beforeEach(() => {
   state = withState();
   world = newWorld();
   host = new FakeOmoHost(join(state.dir, "sessions"));
+  // A home of its own: launch reads the config's home for a Slack token file, and the real ~/.dori may have one.
+  process.env["DORI_CONFIG"] = join(state.dir, "home", "config.json");
 });
-afterEach(() => state.done());
+afterEach(() => {
+  delete process.env["DORI_CONFIG"];
+  state.done();
+});
 
 const runner = (): Runner => {
   const rest = fakeRunner(world);
