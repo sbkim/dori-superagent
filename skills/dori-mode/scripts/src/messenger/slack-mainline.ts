@@ -73,6 +73,24 @@ export const fileMainlineStore = (
   };
 };
 
+/** The key a watch keeps the time of its last poll under, in the same file: a Slack ts. */
+export const LAST_POLL = ".lastPoll";
+
+/** A store that notes when each poll it saves ended, for the watch that starts after this one. */
+export const stamping = (store: MainlineStore, now: () => number = Date.now): MainlineStore => ({
+  load: () => store.load(),
+  save: (seen) => store.save({ ...seen, [LAST_POLL]: (now() / 1000).toFixed(6) }),
+});
+
+/**
+ * When a watch counts as started, in milliseconds: at the last poll the watch before it saved, else now. A DM opened
+ * while nothing watched is still new to the watch that starts after.
+ */
+export const watchStartedAt = (seen: Readonly<Record<string, string>>, now: () => number = Date.now): number => {
+  const last = Number(seen[LAST_POLL]);
+  return Number.isFinite(last) && last > 0 ? last * 1000 : now();
+};
+
 type Msg = {
   ts?: string;
   thread_ts?: string;

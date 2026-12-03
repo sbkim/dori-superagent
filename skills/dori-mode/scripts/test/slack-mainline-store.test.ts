@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { fileMainlineStore } from "../src/messenger/slack-mainline.ts";
+import { fileMainlineStore, LAST_POLL, stamping, watchStartedAt } from "../src/messenger/slack-mainline.ts";
 import { withState } from "./fakes.ts";
 
 const state = withState();
@@ -74,6 +74,20 @@ test("what the file holds beats what the watch held, when another poll wrote it"
   store.save({ D1: "1.000000" });
   writeFileSync(file, JSON.stringify({ D1: "5.000000" }));
   expect(store.load()).toEqual({ D1: "5.000000" });
+});
+
+test("a watch counts as started at the last poll the one before it saved, else now", () => {
+  expect(watchStartedAt({ [LAST_POLL]: "1796318000.500000" }, () => 9_999)).toBe(1_796_318_000_500);
+  expect(watchStartedAt({ D1: "1.000000" }, () => 9_999)).toBe(9_999);
+});
+
+test("each save notes when its poll ended, and the next watch reads it back", () => {
+  const file = fileOf("stamped");
+  stamping(
+    fileMainlineStore(file, () => {}),
+    () => 1_796_318_123_456,
+  ).save({ D1: "1.000000" });
+  expect(fileMainlineStore(file, () => {}).load()).toEqual({ D1: "1.000000", [LAST_POLL]: "1796318123.456000" });
 });
 
 test("what a damaged store saves next is a file the next poll reads", () => {

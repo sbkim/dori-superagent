@@ -5,7 +5,7 @@ import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.
 import { Slack } from "./messenger/slack.ts";
 import { slackIdentity } from "./messenger/slack-identity.ts";
 import { pollSlackInbound, type Inbound } from "./messenger/slack-inbound.ts";
-import { fileMainlineStore, pollSlackMainline } from "./messenger/slack-mainline.ts";
+import { fileMainlineStore, pollSlackMainline, stamping, watchStartedAt } from "./messenger/slack-mainline.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { Telegram } from "./messenger/telegram.ts";
 import { envInt, fileTgInboundStore, telegramInboundLoop } from "./messenger/telegram-inbound.ts";
@@ -161,14 +161,17 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
   // A bot token has no threads view and no unread counts (#180): what someone types into a DM reaches the Dori only
   // by reading the main line of each conversation the bot is in.
   const mainline =
-    self.selfBotId === undefined ? undefined : fileMainlineStore(`${config.stateDir}/slack-history.json`, warn);
+    self.selfBotId === undefined
+      ? undefined
+      : stamping(fileMainlineStore(`${config.stateDir}/slack-history.json`, warn));
+  // The watch counts as running since the last poll the one before it saved, so a DM opened while nothing watched
+  // is still new to it.
+  const sinceMs = mainline === undefined ? startedAt : watchStartedAt(await mainline.load(), () => startedAt);
   console.log("INBOUND_READY slack");
   await every(minutes, async () => {
     // Printed as each line arrives, before its ts is saved: a crash replays at worst what was not printed.
     if (mainline !== undefined)
-      await pollSlackMainline(slack, mainline, { ...self, warn, sinceMs: startedAt }, (i) =>
-        console.log(inboundLine(i)),
-      );
+      await pollSlackMainline(slack, mainline, { ...self, warn, sinceMs }, (i) => console.log(inboundLine(i)));
     for (const i of await pollSlackInbound(slack, ledger, { ...self, warn })) console.log(inboundLine(i));
   });
 };
