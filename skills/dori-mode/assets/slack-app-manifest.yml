@@ -23,6 +23,7 @@ oauth_config:
       - mpim:read
       - reactions:write
       - files:write
+      - users:read
 settings:
   org_deploy_enabled: false
   socket_mode_enabled: false
