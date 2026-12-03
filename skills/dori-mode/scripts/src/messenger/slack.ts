@@ -4,6 +4,62 @@ import type { ThreadLedger } from "./thread-ledger.ts";
 
 export type SlackAuth = { readonly token: string; readonly cookie?: string };
 export type Posted = { readonly channel: string; readonly ts: string };
+/** `markdown` sends the text as standard Markdown in a Block Kit `markdown` block; without it Slack reads mrkdwn. */
+export type SlackFormat = { readonly markdown?: boolean };
+
+/** Slack's cumulative limit for the `markdown` blocks of one payload (docs.slack.dev, markdown block). */
+const MARKDOWN_LIMIT = 12_000;
+/** The longest `text` `chat.update` takes; beside blocks it is only the notification and accessibility fallback. */
+const FALLBACK_LIMIT = 4_000;
+
+/** Code is literal, so what Slack would read as a mention or a link inside it is escaped. */
+const literal = (code: string): string => code.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+const CELL_END = " | ";
+
+const plainText = (markdown: string): string => {
+  const line = (children: string) => `${children}\n`;
+  const cell = (children: string) => `${children}${CELL_END}`;
+  return Bun.markdown
+    .render(markdown, {
+      heading: line,
+      paragraph: line,
+      code: literal,
+      codespan: literal,
+      hr: () => "",
+      link: (children, { href }) => (children === href ? href : `${children} (${href})`),
+      image: (alt, { src }) => (alt ? `${alt} (${src})` : src),
+      list: (children, { depth }) => (depth > 0 ? `\n${children}` : children),
+      listItem: (children, { depth, ordered, start, index, checked }) => {
+        const marker = ordered ? `${(start ?? 1) + index}.` : "-";
+        const box = checked === undefined ? "" : checked ? "[x] " : "[ ] ";
+        return line(`${"  ".repeat(depth)}${marker} ${box}${children.trimEnd()}`);
+      },
+      th: cell,
+      td: cell,
+      tr: (children) => line(children.slice(0, -CELL_END.length)),
+    })
+    .trimEnd();
+};
+
+/** Cut at the limit without leaving half an entity or half a surrogate pair behind. */
+const fallbackText = (markdown: string): string => {
+  const plain = plainText(markdown);
+  if (plain.length <= FALLBACK_LIMIT) return plain;
+  return `${plain.slice(0, FALLBACK_LIMIT - 3).replace(/(&[a-z]*|[\uD800-\uDBFF])$/, "")}...`;
+};
+
+const content = (text: string, { markdown }: SlackFormat): Record<string, unknown> => {
+  const safe = guardText(text);
+  if (!markdown) return { text: safe };
+  if (safe.length > MARKDOWN_LIMIT)
+    throw new MessengerError(
+      `slack markdown: text is ${safe.length} characters, over the ${MARKDOWN_LIMIT} a markdown block takes; send it in parts`,
+      0,
+      "msg_too_long",
+    );
+  return { text: fallbackText(safe), blocks: [{ type: "markdown", text: safe }] };
+};
 
 /**
  * Methods the Web API reads only from a form body, measured against the live API both ways (#180). Given JSON,
@@ -69,17 +125,17 @@ export class Slack {
     return body;
   }
 
-  async post(channel: string, text: string, threadTs?: string): Promise<Posted> {
+  async post(channel: string, text: string, threadTs?: string, format: SlackFormat = {}): Promise<Posted> {
     const r = await this.call("chat.postMessage", {
       channel,
-      text: guardText(text),
+      ...content(text, format),
       ...(threadTs ? { thread_ts: threadTs } : {}),
     });
     return { channel: String(r["channel"]), ts: String(r["ts"]) };
   }
 
-  async edit(channel: string, ts: string, text: string): Promise<void> {
-    await this.call("chat.update", { channel, ts, text: guardText(text) });
+  async edit(channel: string, ts: string, text: string, format: SlackFormat = {}): Promise<void> {
+    await this.call("chat.update", { channel, ts, ...content(text, format) });
   }
 
   async upload(
