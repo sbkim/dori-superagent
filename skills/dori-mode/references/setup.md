@@ -50,11 +50,22 @@ Record the choice. With a user token, set `DORI_SLACK_TOKEN` and `DORI_SLACK_COO
 
 A token kept in a file is read only when `DORI_SLACK_TOKEN_FILE` names that file, and only `dori launch` finds the `slack-token` next to its config on its own. So with a token file, put `DORI_SLACK_TOKEN_FILE=<that path>` in front of your own `dori send slack`, `dori inbound slack` and `dori boot`, in the monitors' commands too.
 
+With a bot token, messages can be pushed instead of polled (Socket Mode, `dori inbound slack --socket`): the owner's message then arrives in seconds, not at the next minute's poll. That takes a second token, the app-level token (`xapp-`), which lives only in a file: `slack-app-token` next to `config.json` (`chmod 600`), or any file inside that home named by `DORI_SLACK_APP_TOKEN_FILE`. It is never set as a variable or pasted into a thread. Getting it takes the owner's Slack sign-in, see the Slack step in section 3.
+
 ## 3. Bot
 
 Finish every login in the browser. Create the bot with agent-messenger and finish its setup. Then give it its avatar: the default is `assets/dori-avatar.png` in this skill, and the owner can swap in any image. On a machine with no display, no browser opens: hand the owner each step that takes one and wait.
 
 - **Slack, bot token**: at api.slack.com/apps, **Create New App** → **From an app manifest**, pasting `assets/slack-app-manifest.yml` from this skill (it asks for the scopes `dori` and its read receipt use), then **OAuth & Permissions** → **Install to Workspace** for the `xoxb-` token. Those pages take the owner's Slack sign-in, so on any machine the owner may be the one to open them: give them the manifest and the two steps, and take the token as a `slack-token` file next to `config.json` (`chmod 600`), never as text in a thread.
+
+  For the push (`--socket`), the owner also does these, in the same app at api.slack.com/apps:
+  1. **Socket Mode** → turn on **Enable Socket Mode** (the manifest already sets `socket_mode_enabled: true`).
+  2. **Event Subscriptions** → **Enable Events** on, and under **Subscribe to bot events** have `message.im`, `message.channels`, `message.groups` and `message.mpim` (the manifest lists them), then **Save Changes**.
+  3. **Basic Information** → **App-Level Tokens** → **Generate Token and Scopes**: any name, the scope `connections:write`, **Generate**. Copy the `xapp-` token.
+  4. An app installed before these changes asks to be reinstalled: **OAuth & Permissions** → **Reinstall to Workspace**. The bot token stays the same.
+  5. Save the `xapp-` token as `slack-app-token` next to `config.json` and `chmod 600` it, never as text in a thread.
+
+  An app made from an earlier copy of the manifest can instead take the new one under **App Manifest** (paste, **Save Changes**), then steps 3 to 5.
 
 - **Telegram**: @BotFather → `/setuserpic` → pick the bot → send the image.
 - **Discord**: Developer Portal → your application → **General Information** → App Icon, and **Bot** → Icon.
@@ -84,7 +95,7 @@ Arm these as persistent monitors in your own session:
 | dead panes | `dori dead-panes --loop 3` | `^(DEAD_PANE\|UNRECOGNISED_PANE)` |
 | host guard | `dori guard --loop 1` | `^HOST_GUARD` |
 | freshness | `dori freshness --loop 5` | `^(NUDGED\|POSTED\|NO-REPORT\|PENDING-REPORT\|STALE-REPORT\|STALLED\|JOURNAL-ERROR\|WORKING-WHILE-PAUSED)` |
-| Slack inbound (Slack only) | `dori inbound slack --loop 1` | `^(INBOUND\|WARN)` |
+| Slack inbound (Slack only) | `dori inbound slack --loop 1`, or with an app-level token `dori inbound slack --socket --loop 1` (push, the poll as its fallback) | `^(INBOUND\|WARN)` |
 | Telegram inbound (Telegram only) | `DORI_TELEGRAM_TOKEN=… DORI_TELEGRAM_OWNER_ID=… dori inbound telegram --loop 1` | `^INBOUND` |
 | presence (optional) | `dori presence slack` or `dori presence discord` | `^PRESENCE_READY` |
 
