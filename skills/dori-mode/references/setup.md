@@ -24,6 +24,8 @@ hc --skill                          # load its skill unless it is already in you
 
 `notes = false` stops hc from typing notes into a parent agent on its own, so the Dori's own sends are the only text that reaches a lane. With both installed, the Dori runs on hc unless `"runtime": "herdr"` is set in step 4; with only one on PATH, it uses that one.
 
+To see the lanes in Herdr.app (the desktop app), set `hcSpace` in step 4 to the id of the app space they should open in. The app shows a terminal started with hc only when it carries the label `herdr.space=<id>`; with `hcSpace` set, `dori launch` gives each new lane that label, and no `herdr.tab`, so every lane gets a tab of its own in that space. The id differs per machine: open a terminal from the app in that space and read its `herdr.space` label with `hc get <t>`.
+
 ## 2. Messenger
 
 Install agent-messenger (github.com/agent-messenger/agent-messenger) and read which platforms it supports. Ask the owner which one to use and wait for the answer.
