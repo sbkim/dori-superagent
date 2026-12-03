@@ -1,98 +1,7 @@
 import { expect, test } from "bun:test";
 
-import { type Http, type HttpRequest, type HttpResponse, MessengerError } from "../src/messenger/http.ts";
-import type { Inbound } from "../src/messenger/slack-inbound.ts";
-import { type MainlineStore, pollSlackMainline } from "../src/messenger/slack-mainline.ts";
-import { Slack } from "../src/messenger/slack.ts";
-import { fakeClock } from "./fakes.ts";
-
-// A bot token has no threads view and no unread counts (#180): a message typed into a DM is read from the main line.
-const SELF = "U_DORI";
-const OTHER = "U_OTHER";
-
-type Msg = { ts: string; user?: string; text?: string; bot_id?: string; app_id?: string; subtype?: string };
-type Conversation = { id: string; im?: boolean; member?: boolean };
-
-const msg = (ts: string, fields: Partial<Msg> = {}): Msg => ({ ts, user: OTHER, text: `m ${ts}`, ...fields });
-
-type Workspace = {
-  conversations: Conversation[];
-  /** Oldest first, by conversation. */
-  history: Record<string, Msg[]>;
-  /** The most one page of history holds; everything when unset. */
-  pageSize?: number;
-  /** Returns the message at `oldest` too, the way an inclusive read would. */
-  inclusiveOldest?: boolean;
-  /** The Slack error a conversation's history answers, by channel. */
-  refuse?: Record<string, string>;
-  /** The Slack error the conversation list answers. */
-  refuseList?: string;
-};
-
-/** Slack at the wire as a bot token meets it: only a conversation the bot is in can be read, and the conversation
- * list reads its `types` only from a form body. */
-const fakeSlack = (w: Workspace) => {
-  const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
-    const method = req.url.split("/").pop() ?? "";
-    const raw = String(req.body ?? "");
-    const form = String(req.headers?.["Content-Type"] ?? "").startsWith("application/x-www-form-urlencoded");
-    const p = (form ? Object.fromEntries(new URLSearchParams(raw)) : JSON.parse(raw || "{}")) as Record<string, string>;
-    const reply = (value: object): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(value) });
-    if (method === "conversations.list") {
-      if (w.refuseList !== undefined) return reply({ ok: false, error: w.refuseList });
-      // Asked as JSON, the live API reads no `types` and answers public channels only.
-      const listed = form ? w.conversations : w.conversations.filter((c) => !c.im);
-      return reply({
-        ok: true,
-        channels: listed.map((c) => ({ id: c.id, is_im: c.im, is_member: c.member })),
-      });
-    }
-    if (method !== "conversations.history") return reply({ ok: true });
-    const channel = p["channel"] ?? "";
-    const known = w.conversations.find((c) => c.id === channel);
-    const refused = w.refuse?.[channel] ?? (known?.im || known?.member ? undefined : "not_in_channel");
-    if (refused !== undefined) return reply({ ok: false, error: refused });
-    const oldest = Number(p["oldest"] ?? 0);
-    // Slack answers newest first, past `oldest` and below the cursor.
-    const newestFirst = [...(w.history[channel] ?? [])]
-      .filter(
-        (m) =>
-          (Number(m.ts) > oldest || (w.inclusiveOldest === true && Number(m.ts) === oldest)) &&
-          (p["cursor"] === undefined || Number(m.ts) < Number(p["cursor"])),
-      )
-      .reverse();
-    const page = newestFirst.slice(0, w.pageSize ?? newestFirst.length);
-    const more = newestFirst.length > page.length;
-    return reply({
-      ok: true,
-      messages: page,
-      has_more: more,
-      ...(more ? { response_metadata: { next_cursor: page.at(-1)?.ts } } : {}),
-    });
-  };
-  return new Slack(http, fakeClock(0), { token: "xoxb-t" }, "https://slack.test/api");
-};
-
-/** A store in memory, as the file store is between polls. */
-const memoryStore = (seen: Record<string, string> = {}): MainlineStore => ({
-  load: () => ({ ...seen }),
-  save: (next) => {
-    for (const k of Object.keys(seen)) delete seen[k];
-    Object.assign(seen, next);
-  },
-});
-
-const poll = async (w: Workspace, store = memoryStore(), emit?: (i: Inbound) => void) => {
-  const lines: Inbound[] = [];
-  const warned: string[] = [];
-  await pollSlackMainline(
-    fakeSlack(w),
-    store,
-    { selfUserId: SELF, warn: (m) => warned.push(m) },
-    emit ?? ((i) => lines.push(i)),
-  );
-  return { lines, store, warned };
-};
+import { MessengerError } from "../src/messenger/http.ts";
+import { CREATED_AFTER_START, memoryStore, msg, OTHER, poll, SELF } from "./slack-mainline-fake.ts";
 
 test("returns what others typed after the stored ts, oldest first", async () => {
   const got = await poll(
@@ -150,18 +59,6 @@ test("drops the message at the stored ts when Slack returns it", async () => {
     memoryStore({ D1: "100.000000" }),
   );
   expect(got.lines.map((l) => l.ts)).toEqual(["101.000000"]);
-});
-
-test("starts a conversation read for the first time at its newest message, printing nothing", async () => {
-  const got = await poll({
-    conversations: [
-      { id: "D1", im: true },
-      { id: "D2", im: true },
-    ],
-    history: { D1: [msg("1.000000"), msg("2.000000")], D2: [] },
-  });
-  expect(got.lines).toEqual([]);
-  expect(got.store.load()).toEqual({ D1: "2.000000" });
 });
 
 test("reads every page of a flood, oldest first", async () => {
@@ -232,4 +129,45 @@ test("saves no ts until every line is out", async () => {
   );
   expect(failure).toBeInstanceOf(Error);
   expect(store.load()).toEqual({ D1: "100.000000" });
+});
+
+test("a conversation that existed before the watch started is met at its newest message, printing nothing", async () => {
+  const got = await poll({
+    conversations: [
+      { id: "D1", im: true },
+      { id: "D2", im: true },
+    ],
+    history: { D1: [msg("1.000000"), msg("2.000000")], D2: [] },
+  });
+  expect(got.lines).toEqual([]);
+  expect(got.store.load()).toEqual({ D1: "2.000000" });
+});
+
+test("a conversation created after the watch started delivers its first message", async () => {
+  const got = await poll({
+    conversations: [{ id: "D1", im: true, created: CREATED_AFTER_START }],
+    history: { D1: [msg("1.000000", { text: "hello" })] },
+  });
+  expect(got.lines.map((l) => [l.channel, l.ts, l.text])).toEqual([["D1", "1.000000", "hello"]]);
+  expect(got.store.load()).toEqual({ D1: "1.000000" });
+});
+
+test("a conversation created after the watch started delivers everything it holds, oldest first", async () => {
+  const got = await poll({
+    conversations: [{ id: "D1", im: true, created: CREATED_AFTER_START }],
+    history: { D1: [msg("1.000000"), msg("2.000000", { user: SELF }), msg("3.000000")] },
+  });
+  expect(got.lines.map((l) => l.ts)).toEqual(["1.000000", "3.000000"]);
+});
+
+test("a new conversation is met at its stored ts on the next poll, like any other", async () => {
+  const w = {
+    conversations: [{ id: "D1", im: true, created: CREATED_AFTER_START }],
+    history: { D1: [msg("1.000000")] },
+  };
+  const store = memoryStore();
+  await poll(w, store);
+  w.history.D1.push(msg("2.000000"));
+  const again = await poll(w, store);
+  expect(again.lines.map((l) => l.ts)).toEqual(["2.000000"]);
 });

@@ -12,6 +12,11 @@ export type MainlineStore = {
   save(seen: Readonly<Record<string, string>>): void;
 };
 
+export type MainlineOptions = InboundOptions & {
+  /** When this watch started, in milliseconds. A conversation Slack created after that has no past to replay. */
+  readonly sinceMs: number;
+};
+
 const SLACK_TS = /^\d+(\.\d+)?$/;
 
 /** The ts of each conversation in one JSON file, written whole through a rename. */
@@ -20,12 +25,18 @@ export const fileMainlineStore = (
   warn: (message: string) => void = (message) => console.log(`WARN ${message}`.slice(0, 300)),
 ): MainlineStore => {
   let told = false;
-  // A file that cannot be read is told of once, since load() runs on every poll: every conversation then starts
-  // again at its newest message, which skips what came in rather than replaying the past.
+  // What this process last read or saved. The file carries the ts across restarts; while the watch runs it may be
+  // deleted or damaged, and a conversation whose ts is lost delivers nothing of what came in before its next look.
+  let held: Readonly<Record<string, string>> = {};
+  const keep = (read: Readonly<Record<string, string>>): Readonly<Record<string, string>> => {
+    held = { ...held, ...read };
+    return held;
+  };
+  // A file that cannot be read is told of once, since load() runs on every poll, and costs nothing this process holds.
   const damaged = (e: unknown): Readonly<Record<string, string>> => {
     if (!told) warn(`slack-history at ${path} cannot be read (${e instanceof Error ? e.message : String(e)})`);
     told = true;
-    return {};
+    return held;
   };
   return {
     load: () => {
@@ -34,22 +45,25 @@ export const fileMainlineStore = (
         text = readFileSync(path, "utf8");
       } catch (e) {
         // No file yet is a fresh start, not a warning.
-        return (e as NodeJS.ErrnoException).code === "ENOENT" ? {} : damaged(e);
+        return (e as NodeJS.ErrnoException).code === "ENOENT" ? held : damaged(e);
       }
       try {
         const seen: unknown = JSON.parse(text);
         if (typeof seen !== "object" || seen === null || Array.isArray(seen)) throw new Error("not a JSON object");
-        return Object.fromEntries(
-          Object.entries(seen).map(([channel, ts]) => {
-            if (typeof ts !== "string" || !SLACK_TS.test(ts)) throw new Error(`${channel} does not hold a Slack ts`);
-            return [channel, ts];
-          }),
+        return keep(
+          Object.fromEntries(
+            Object.entries(seen).map(([channel, ts]) => {
+              if (typeof ts !== "string" || !SLACK_TS.test(ts)) throw new Error(`${channel} does not hold a Slack ts`);
+              return [channel, ts];
+            }),
+          ),
         );
       } catch (e) {
         return damaged(e);
       }
     },
     save: (seen) => {
+      held = { ...seen };
       mkdirSync(dirname(path), { recursive: true });
       const tmp = `${path}.${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify(seen, null, 1));
@@ -66,7 +80,7 @@ type Msg = {
   bot_id?: string;
   subtype?: string;
 };
-type Conversation = { id?: string; is_im?: boolean; is_mpim?: boolean; is_member?: boolean };
+type Conversation = { id?: string; created?: number; is_im?: boolean; is_mpim?: boolean; is_member?: boolean };
 
 /** Every page of a list call, following the cursor each page hands back. */
 const everyPage = async (
@@ -84,44 +98,50 @@ const everyPage = async (
   }
 };
 
-/** The conversations the bot is in: a DM always has it, a channel only when Slack lists it as a member. */
-const conversations = async (slack: Slack): Promise<string[]> => {
-  const ids = new Set<string>();
+/**
+ * The conversations the bot is in, each with when Slack created it (in seconds): a DM always has it, a channel only
+ * when Slack lists it as a member.
+ */
+const conversations = async (slack: Slack): Promise<readonly { readonly id: string; readonly created: number }[]> => {
+  const found = new Map<string, number>();
   const params = { types: "public_channel,private_channel,mpim,im", exclude_archived: "true", limit: 200 };
   for (const page of await everyPage(slack, "conversations.list", params))
     for (const c of (page["channels"] ?? []) as Conversation[])
-      if (c.id && (c.is_im || c.is_mpim || c.is_member)) ids.add(c.id);
-  return [...ids].sort();
+      if (c.id && (c.is_im || c.is_mpim || c.is_member)) found.set(c.id, c.created ?? 0);
+  return [...found].map(([id, created]) => ({ id, created })).sort((a, b) => (a.id < b.id ? -1 : 1));
 };
 
 /**
  * What others wrote in the main line of each conversation the bot is in, since the ts each was last read through.
  *
  * A bot token has no threads view and no unread counts (#180), so a message typed into a DM reaches the Dori only by
- * being read here. A conversation met for the first time starts at its newest message, so nothing old is replayed.
- * Each line is emitted before the ts moves past it: a crash replays at worst what was not printed.
+ * being read here. A conversation that existed before the watch started is met at its newest message, so nothing old
+ * is replayed; one the watch watched come into being, a new DM for one, is read from its start, so its first message
+ * arrives. Each line is emitted before the ts moves past it: a crash replays at worst what was not printed.
  */
 export const pollSlackMainline = async (
   slack: Slack,
   store: MainlineStore,
-  opts: InboundOptions,
+  opts: MainlineOptions,
   emit: (inbound: Inbound) => void = () => {},
 ): Promise<void> => {
   const seen = { ...store.load() };
-  for (const channel of await conversations(slack)) {
-    const known = seen[channel];
+  for (const { id: channel, created } of await conversations(slack)) {
+    // Where to read from: the ts already read through, the start of a conversation created after the watch started,
+    // or nothing yet for one that existed before it.
+    const from = seen[channel] ?? (created * 1000 >= opts.sinceMs ? "0" : undefined);
     try {
       // One message is enough to learn where a conversation not read before now ends.
       const pages =
-        known === undefined
+        from === undefined
           ? [await slack.call("conversations.history", { channel, limit: 1 })]
-          : await everyPage(slack, "conversations.history", { channel, oldest: known, limit: 200 });
+          : await everyPage(slack, "conversations.history", { channel, oldest: from, limit: 200 });
       // Slack answers newest first.
       const messages = pages.flatMap((p) => (p["messages"] ?? []) as Msg[]).reverse();
       // The ts moves past every message, the skipped ones too, or each is fetched again next time.
-      const newest = messages.reduce((top, m) => (m.ts && tsAfter(m.ts, top) ? m.ts : top), known ?? "0");
-      if (tsAfter(newest, known ?? "0")) seen[channel] = newest;
-      if (known === undefined) continue;
+      const newest = messages.reduce((top, m) => (m.ts && tsAfter(m.ts, top) ? m.ts : top), from ?? "0");
+      if (tsAfter(newest, from ?? "0")) seen[channel] = newest;
+      if (from === undefined) continue;
       for (const m of messages) {
         // Joins, renames and the other events of a conversation carry a subtype, as a thread broadcast does, which
         // the own-thread walk already brings as the reply it is. A message an app helped someone compose carries
@@ -129,7 +149,7 @@ export const pollSlackMainline = async (
         if (
           !m.ts ||
           m.subtype !== undefined ||
-          !tsAfter(m.ts, known) ||
+          !tsAfter(m.ts, from) ||
           !m.user ||
           m.user === opts.selfUserId ||
           m.bot_id

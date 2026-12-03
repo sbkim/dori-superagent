@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { fileMainlineStore } from "../src/messenger/slack-mainline.ts";
@@ -39,6 +39,41 @@ test("a path that cannot be read is told of, never taken for no file", () => {
   mkdirSync(fileOf("unreadable"));
   expect(fileMainlineStore(fileOf("unreadable"), (m) => told.push(m)).load()).toEqual({});
   expect(told).toHaveLength(1);
+});
+
+test("what a save wrote is still read after the file is deleted while the watch runs", () => {
+  const file = fileOf("deleted");
+  const store = fileMainlineStore(file, () => {});
+  store.save({ D1: "1.000000" });
+  rmSync(file);
+  expect(store.load()).toEqual({ D1: "1.000000" });
+});
+
+test("what the watch read from the file at its start outlives the file", () => {
+  const file = fileOf("read-at-start");
+  writeFileSync(file, JSON.stringify({ D1: "1.000000" }));
+  const store = fileMainlineStore(file, () => {});
+  expect(store.load()).toEqual({ D1: "1.000000" });
+  rmSync(file);
+  expect(store.load()).toEqual({ D1: "1.000000" });
+});
+
+test("a damaged file costs nothing the watch already holds, and is told of once", () => {
+  const told: string[] = [];
+  const file = fileOf("damaged-held");
+  const store = fileMainlineStore(file, (m) => told.push(m));
+  store.save({ D1: "1.000000" });
+  writeFileSync(file, "not json");
+  expect(store.load()).toEqual({ D1: "1.000000" });
+  expect(told).toHaveLength(1);
+});
+
+test("what the file holds beats what the watch held, when another poll wrote it", () => {
+  const file = fileOf("newer-on-disk");
+  const store = fileMainlineStore(file, () => {});
+  store.save({ D1: "1.000000" });
+  writeFileSync(file, JSON.stringify({ D1: "5.000000" }));
+  expect(store.load()).toEqual({ D1: "5.000000" });
 });
 
 test("what a damaged store saves next is a file the next poll reads", () => {

@@ -147,6 +147,7 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
   const minutes = loopMinutes();
   if (key === "telegram") return await telegramInbound(config.stateDir, minutes);
   if (key !== "slack") die("inbound supports slack or telegram");
+  const startedAt = Date.now();
   const auth = slackAuth(envSlackToken() ?? die(NO_SLACK_TOKEN));
   const ledger = new ThreadLedger(`${config.stateDir}/slack-threads.json`);
   const slack = new Slack(fetchHttp, realClock, auth, undefined, ledger);
@@ -165,7 +166,9 @@ const inbound: Command = async ({ key, loopMinutes, config }) => {
   await every(minutes, async () => {
     // Printed as each line arrives, before its ts is saved: a crash replays at worst what was not printed.
     if (mainline !== undefined)
-      await pollSlackMainline(slack, mainline, { selfUserId, warn }, (i) => console.log(inboundLine(i)));
+      await pollSlackMainline(slack, mainline, { selfUserId, warn, sinceMs: startedAt }, (i) =>
+        console.log(inboundLine(i)),
+      );
     for (const i of await pollSlackInbound(slack, ledger, { selfUserId, warn })) console.log(inboundLine(i));
   });
 };
