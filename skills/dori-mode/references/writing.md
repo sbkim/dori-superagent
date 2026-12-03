@@ -15,6 +15,17 @@ Break lines only at sentence or paragraph ends. Show the typing indicator only r
 
 Reply in the language the owner used in that thread.
 
+## Slack formatting
+
+`dori send slack` text is Slack mrkdwn, not Markdown:
+
+- `*bold*` takes one asterisk on each side; `**bold**` does not work. `_italic_`, `~strike~`.
+- A link is `<https://example.com|label>`; `[label](url)` does not work.
+- `` `code` ``, triple-backtick blocks and `> ` quotes work; a list is lines that start with `- ` or `1. `.
+- There are no headings and no tables.
+
+When a message needs a table or headings, a comparison or a report with sections, send it with `--markdown` and write standard Markdown instead: there `**bold**` is bold, `*text*` is italic and a link is `[label](url)`. One message is one or the other. Length limits are under `dori send` in `scripts.md`.
+
 ## Threads
 
 Each piece of work gets its own thread (or topic) with:

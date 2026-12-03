@@ -52,6 +52,81 @@ test("a Slack post that hits the rate limit waits retry-after seconds, retries, 
   expect(JSON.parse(String(seen[1]?.body))).toEqual({ channel: "C1", text: "deploy finished", thread_ts: "100.1" });
 });
 
+const MARKDOWN = [
+  "# Status",
+  "**done**: `a<b>`, [PR](https://x.test/1), ~~old~~ snake_case_name <@U1>",
+  "",
+  "| name | n |\n| --- | --- |\n| a | **2** |",
+  "",
+  "- [x] ship\n- next\n  1. sub",
+  "",
+  "> quoted",
+  "",
+  "3. third\n4. fourth",
+  "",
+  "---",
+  "",
+  "```py\nif a**2 < 4: pass\n```",
+].join("\n");
+
+const PLAIN = [
+  "Status",
+  "done: a&lt;b&gt;, PR (https://x.test/1), old snake_case_name <@U1>",
+  "name | n",
+  "a | 2",
+  "- [x] ship",
+  "- next",
+  "  1. sub",
+  "quoted",
+  "3. third",
+  "4. fourth",
+  "if a**2 &lt; 4: pass",
+].join("\n");
+
+const slackBodies = () => {
+  const { http, seen } = fakeHttp(() => ok({ ok: true, channel: "C1", ts: "111.222" }));
+  const slack = new Slack(http, sleeps().clock, { token: "t" });
+  const bodies = () => seen.map((r) => [r.url.split("/").at(-1), JSON.parse(String(r.body))]);
+  return { slack, bodies };
+};
+
+test("a Slack markdown post and edit carry the markdown block as written, with plain text as the fallback", async () => {
+  const { slack, bodies } = slackBodies();
+  await slack.post("C1", MARKDOWN, "100.1", { markdown: true });
+  await slack.edit("C1", "111.222", MARKDOWN, { markdown: true });
+  const blocks = [{ type: "markdown", text: MARKDOWN }];
+  expect(bodies()).toEqual([
+    ["chat.postMessage", { channel: "C1", text: PLAIN, blocks, thread_ts: "100.1" }],
+    ["chat.update", { channel: "C1", ts: "111.222", text: PLAIN, blocks }],
+  ]);
+});
+
+test("a Slack edit without the markdown option sends the text alone, so Slack drops any earlier blocks", async () => {
+  const { slack, bodies } = slackBodies();
+  await slack.edit("C1", "111.222", "**as typed**");
+  expect(bodies()).toEqual([["chat.update", { channel: "C1", ts: "111.222", text: "**as typed**" }]]);
+});
+
+test("Slack markdown over 12,000 characters is refused before any request, on post and edit", async () => {
+  const { slack, bodies } = slackBodies();
+  const over = "x".repeat(12_001);
+  await expect(slack.post("C1", over, undefined, { markdown: true })).rejects.toBeInstanceOf(MessengerError);
+  await expect(slack.edit("C1", "1.2", over, { markdown: true })).rejects.toBeInstanceOf(MessengerError);
+  expect(bodies()).toEqual([]);
+  await slack.post("C1", "x".repeat(12_000), undefined, { markdown: true });
+  expect(bodies()).toHaveLength(1);
+});
+
+test("a long Slack markdown fallback is cut to what chat.update takes, never inside an entity", async () => {
+  const { slack, bodies } = slackBodies();
+  const long = `\`\`\`\n${"<".repeat(2_000)}\n\`\`\``;
+  await slack.edit("C1", "1.2", long, { markdown: true });
+  const sent = bodies()[0]?.[1];
+  expect(sent.blocks[0].text).toBe(long);
+  expect(sent.text.length).toBeLessThanOrEqual(4_000);
+  expect(sent.text).toMatch(/^(&lt;)+\.\.\.$/);
+});
+
 test("a Slack error that is not transient fails at once with the API error, without retries", async () => {
   const { http, seen } = fakeHttp(() => ok({ ok: false, error: "channel_not_found" }));
   const err = await new Slack(http, sleeps().clock, { token: "t" }).edit("C9", "1.2", "x").catch((e: unknown) => e);
