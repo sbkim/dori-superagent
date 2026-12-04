@@ -12,6 +12,7 @@
   "launchKeywords": "ulw set goal and work",
   "goalMarker": "Pursuing goal",
   "startupWaitSeconds": 180,
+  "sendDedupeSeconds": 120,
   "sessionsDir": "~/.omo/agent/sessions",
   "nudgeAfterMin": 15,
   "postAfterMin": 20,
