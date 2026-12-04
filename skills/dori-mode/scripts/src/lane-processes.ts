@@ -1,4 +1,4 @@
-import type { SessionRef, TerminalKind } from "../../../../src/runtime/types.ts";
+import type { Probe, SessionRef, TerminalKind } from "../../../../src/runtime/types.ts";
 import type { ChosenRuntimes, Runner } from "./run.ts";
 import { descendants, PS_ARGV, type Proc, parseProcs } from "./session-id.ts";
 
@@ -13,21 +13,38 @@ const readTable = async (run: Runner): Promise<Snapshot> => {
 /** The variable each runtime sets to the session's own id in the environment of the session's processes. */
 const SESSION_VAR: Readonly<Record<TerminalKind, string>> = { herdr: "HERDR_PANE_ID", hc: "HC_TERMINAL_ID" };
 
+/** The words of a process's command line and environment as this host shows them; undefined when it cannot be read. */
+const shownBy = async (run: Runner, pid: number): Promise<readonly string[] | undefined> => {
+  const r = await run(["ps", "eww", "-o", "command=", "-p", String(pid)]);
+  return r.code === 0 && r.out.trim() ? r.out.split(/\s+/) : undefined;
+};
+
 /**
- * The root pid comes from the runtime, which may run the session on another host, while `ps` reads this host. The root
- * counts as the session's only when the process with that pid here carries the session's own id; undefined when it
- * does, else why not. Only the lane's own runtime variable counts: a process can inherit the other runtime's id.
+ * The root process and every process under it, once they are proven to be this session's on this host. The pids come
+ * from the runtime, which may run the session on another host, while `ps` reads this one. Proof is a process carrying
+ * the session's own id: the root, or on hc the foreground process hc names, found under that root here. macOS shows no
+ * environment for its own binaries, so the `/bin/zsh` dori starts an hc lane in proves nothing by itself. No other
+ * descendant counts: under a pid that merely coincides, one could be another terminal's. Only the lane's own runtime
+ * variable counts, since a process can inherit the other runtime's id.
  */
-const notOwnedHere = async (run: Runner, ref: SessionRef, root: number): Promise<string | undefined> => {
-  const env = await run(["ps", "eww", "-o", "command=", "-p", String(root)]);
-  if (env.code !== 0 || !env.out.trim()) return `session root ${root} could not be read on this host`;
+const ownedTree = async (run: Runner, ref: SessionRef, root: number, probe: Probe): Promise<Snapshot> => {
+  const rootShows = await shownBy(run, root);
+  if (!rootShows) return `session root ${root} could not be read on this host`;
   // An omo-host session runs inside the shared engine host: no process there belongs to this lane alone.
   if (ref.runtime === "omo-host")
     return "an omo-host session shares the engine host's processes; none is the lane's own";
   const marker = `${SESSION_VAR[ref.runtime]}=${ref.id}`;
-  return env.out.split(/\s+/).includes(marker)
-    ? undefined
-    : `session root ${root} on this host does not carry ${marker} (the session may run on another host)`;
+  const doubt = `session root ${root} on this host does not carry ${marker} (the session may run on another host)`;
+  const byRoot = rootShows.includes(marker);
+  if (!byRoot && ref.runtime !== "hc") return doubt;
+  const table = await readTable(run);
+  if (typeof table === "string") return table;
+  const tree = [...table.filter((p) => p.pid === root), ...descendants(table, root)];
+  if (byRoot) return tree;
+  for (const { pid } of probe.foreground ?? [])
+    if (pid !== undefined && tree.some((p) => p.pid === pid) && (await shownBy(run, pid))?.includes(marker))
+      return tree;
+  return doubt;
 };
 
 /**
@@ -36,19 +53,12 @@ const notOwnedHere = async (run: Runner, ref: SessionRef, root: number): Promise
  * that they are re-parented to init and nothing else ties them to the lane.
  */
 export const laneProcesses = async (rts: ChosenRuntimes, run: Runner, ref: SessionRef): Promise<Snapshot> => {
-  const root = await rts
+  const probe = await rts
     .for(ref)
     .probe(ref)
-    .then(
-      (p) => p.rootPid,
-      () => undefined,
-    );
-  if (root === undefined) return "the session reported no root process";
-  const doubt = await notOwnedHere(run, ref, root);
-  if (doubt) return doubt;
-  const table = await readTable(run);
-  if (typeof table === "string") return table;
-  return [...table.filter((p) => p.pid === root), ...descendants(table, root)];
+    .catch(() => undefined);
+  if (probe?.rootPid === undefined) return "the session reported no root process";
+  return ownedTree(run, ref, probe.rootPid, probe);
 };
 
 /**

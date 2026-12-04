@@ -34,6 +34,8 @@ let state: ReturnType<typeof withState>;
 let world: World;
 let tables: string[];
 let rootEnv: string | undefined;
+/** What `ps eww` shows for one pid, when it differs from rootEnv. */
+let envOf: Record<string, string>;
 
 const kills = () => world.calls.filter((c) => c[0] === "kill");
 const receipt = (lines: readonly string[]) =>
@@ -45,7 +47,8 @@ const deps = (): FlowDeps => {
   const run: Runner = async (argv, opts) => {
     if (argv[0] === "ps" && argv[1] === "eww") {
       world.calls.push([...argv]);
-      return rootEnv === undefined ? { code: 1, out: "", err: "" } : { code: 0, out: rootEnv, err: "" };
+      const shown = envOf[argv.at(-1) ?? ""] ?? rootEnv;
+      return shown === undefined ? { code: 1, out: "", err: "" } : { code: 0, out: shown, err: "" };
     }
     if (argv[0] === "ps") {
       world.calls.push([...argv]);
@@ -66,6 +69,7 @@ beforeEach(() => {
   world = newWorld();
   world.panes = [{ pane_id: "w:p1", workspace_id: "w", agent: "pi", agent_status: "idle" }];
   rootEnv = "-bash HOME=/home/test HERDR_PANE_ID=w:p1 TERM=xterm";
+  envOf = {};
 });
 afterEach(() => state.done());
 
@@ -132,6 +136,37 @@ test("a root whose environment cannot be read here signals nothing", async () =>
   expect(receipt(r.lines).cleanup).toContain(
     "lane processes not checked: session root 100 could not be read on this host",
   );
+});
+
+// macOS shows no environment for its own binaries, so the /bin/zsh dori starts an hc lane in carries no marker to read.
+const hidden = (foreground: number, env: string) => {
+  world.terminals = { t7: hcTerm({ pid: 100, foreground: { name: "omo", argv: ["omo"], pid: foreground } }) };
+  rootEnv = "/bin/zsh";
+  envOf = { [foreground]: env };
+  tables = [BEFORE, AFTER];
+};
+const onHc: Lane = { ...lane, pane: "t7", sessionRef: { runtime: "hc", id: "t7" } };
+
+test("an hc lane whose shell root hides its environment is proven by its foreground process", async () => {
+  hidden(101, "agent --session demo HC_TERMINAL_ID=t7");
+  const r = await closeLane(deps(), onHc, "Done");
+  expect(kills()).toEqual([["kill", "-TERM", "200", "201", "202"]]);
+  expect(receipt(r.lines).cleanup).toContain("3 lane processes outlived the pane, stopped: 200 201 202");
+});
+
+test("a foreground that is another terminal's, or not under the root here, proves nothing", async () => {
+  // 101 is under the root but belongs to another terminal; 400 carries the id but is not under the root.
+  for (const [pid, env] of [
+    [101, "agent HC_TERMINAL_ID=t70"],
+    [400, "agent HC_TERMINAL_ID=t7"],
+  ] as const) {
+    hidden(pid, env);
+    const r = await closeLane(deps(), onHc, "Done");
+    expect(kills()).toEqual([]);
+    expect(receipt(r.lines).cleanup).toContain(
+      "lane processes not checked: session root 100 on this host does not carry HC_TERMINAL_ID=t7 (the session may run on another host)",
+    );
+  }
 });
 
 test("an hc lane needs its own terminal id on the root; another runtime's inherited id does not count", async () => {
