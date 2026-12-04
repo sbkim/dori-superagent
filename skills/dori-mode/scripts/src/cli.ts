@@ -53,6 +53,7 @@ const USAGE = `dori <command> [options]
   send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID]
                                        post or edit a message (tokens from DORI_SLACK_TOKEN or the file DORI_SLACK_TOKEN_FILE names, DORI_TELEGRAM_TOKEN, DORI_DISCORD_TOKEN)
   send slack ... --markdown            send TEXT as standard Markdown (headings, tables) in a Block Kit markdown block
+  send ... --allow-duplicate           send even if the same message went out within sendDedupeSeconds (default 120)
   presence <slack|discord>             keep the account shown as online until stopped
   transcribe <audio-file>              run hooks.transcribe and print the text
   inbound slack|telegram [--loop MIN]  print INBOUND lines: Slack unread thread replies / Telegram owner DMs, edits and media + configured topic
@@ -103,6 +104,7 @@ const flags = parseArgs({
     open: { type: "boolean" },
     socket: { type: "boolean" },
     markdown: { type: "boolean" },
+    "allow-duplicate": { type: "boolean" },
   },
 });
 

@@ -1,61 +1,16 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { run } from "../src/run.ts";
 import { withState } from "./fakes.ts";
-
-const cli = join(import.meta.dir, "../src/cli.ts");
-const recorder = join(import.meta.dir, "record-fetch.ts");
-
-const cliSend = async (
-  config: string,
-  stateDir: string,
-  log: string,
-  platform: string,
-  to: string,
-  text: string,
-  flags: readonly string[],
-) => {
-  rmSync(log, { force: true });
-  const r = await run(
-    [
-      "env",
-      `DORI_CONFIG=${config}`,
-      `DORI_STATE_DIR=${stateDir}`,
-      "DORI_TELEGRAM_TOKEN=123:not-a-real-token",
-      "DORI_SLACK_TOKEN=xoxb-not-a-real-token",
-      `DORI_TEST_FETCH_LOG=${log}`,
-      process.execPath,
-      "--preload",
-      recorder,
-      cli,
-      "send",
-      platform,
-      "--to",
-      to,
-      "--text",
-      text,
-      ...flags,
-    ],
-    { timeoutMs: 20_000 },
-  );
-  const requests = existsSync(log)
-    ? readFileSync(log, "utf8")
-        .trim()
-        .split("\n")
-        .map((l) => JSON.parse(l) as { url: string; body: Record<string, unknown> })
-    : [];
-  return { ...r, requests };
-};
+import { cliSend } from "./send-run.ts";
 
 test("send telegram refuses a --thread or --edit that is not a message id before it posts anything", async () => {
   const state = withState();
   try {
     const config = join(state.dir, "config.json");
-    const log = join(state.dir, "fetch.jsonl");
     writeFileSync(config, JSON.stringify({ stateDir: state.dir, defaultCwd: state.dir, hooks: {} }));
-    const send = (...flags: string[]) => cliSend(config, state.dir, log, "telegram", "-1001", "hello", flags);
+    const send = (...flags: string[]) => cliSend(state, "telegram", "-1001", "hello", flags);
     const refused = [
       ["--thread", "telegram:-1001/42"],
       ["--thread", "abc"],
@@ -104,12 +59,11 @@ test("send slack --markdown posts and edits with a markdown block, and no other 
   const state = withState();
   try {
     const config = join(state.dir, "config.json");
-    const log = join(state.dir, "fetch.jsonl");
     writeFileSync(config, JSON.stringify({ stateDir: state.dir, defaultCwd: state.dir, hooks: {} }));
     // A Markdown list starts with a dash, which must still reach --text as its value.
     const text = "- one\n- two";
     const send = (platform: string, ...flags: string[]) =>
-      cliSend(config, state.dir, log, platform, "C1", text, ["--markdown", ...flags]);
+      cliSend(state, platform, "C1", text, ["--markdown", ...flags]);
     const sent = (r: Awaited<ReturnType<typeof send>>) =>
       r.requests.map((q) => [q.url.split("/").at(-1), q.body["thread_ts"] ?? q.body["ts"], q.body["blocks"]]);
     const blocks = [{ type: "markdown", text }];

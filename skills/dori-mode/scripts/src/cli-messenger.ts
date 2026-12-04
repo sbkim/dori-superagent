@@ -2,6 +2,7 @@
 import { type Command, die, envSlackToken, every, fileSlackAppToken, slackAuth } from "./cli-context.ts";
 import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
+import { sendOnce } from "./messenger/send-dedupe.ts";
 import { Slack } from "./messenger/slack.ts";
 import { pollSlackInbound, type Inbound } from "./messenger/slack-inbound.ts";
 import { fileMainlineStore, pollSlackMainline, stamping, watchStartedAt } from "./messenger/slack-mainline.ts";
@@ -36,6 +37,8 @@ const send: Command = async ({ key, need, opt, values, config }) => {
   // An empty --thread or --edit ("$UNSET") would post a new top-level message instead of replying or editing.
   const present = (flag: string): string | undefined =>
     values[flag] === undefined ? undefined : opt(flag) || die(`--${flag} is empty: leave it out to post a new message`);
+  // Every flag and token is checked before the send is claimed: `die` exits without giving a claim back.
+  let deliver: () => Promise<void>;
   if (platform === "slack") {
     const ts = present("edit");
     const threadTs = present("thread");
@@ -46,8 +49,10 @@ const send: Command = async ({ key, need, opt, values, config }) => {
       undefined,
       new ThreadLedger(`${config.stateDir}/slack-threads.json`),
     );
-    if (ts !== undefined) await slack.edit(to, ts, text, { markdown });
-    else console.log(`SENT ${(await slack.post(to, text, threadTs, { markdown })).ts}`);
+    deliver =
+      ts !== undefined
+        ? () => slack.edit(to, ts, text, { markdown })
+        : async () => console.log(`SENT ${(await slack.post(to, text, threadTs, { markdown })).ts}`);
   } else if (platform === "telegram") {
     // Number("telegram:-1001/42") is NaN, and the Telegram target drops a falsy threadId, so a bad --thread
     // would post to the group's General topic. A flag given empty (--thread "$UNSET") is refused too: no topic
@@ -63,15 +68,30 @@ const send: Command = async ({ key, need, opt, values, config }) => {
     const target = { chatId: to, ...(threadId !== undefined ? { threadId } : {}) };
     const messageId = id("edit", "message");
     const tg = new Telegram(fetchHttp, realClock, token("DORI_TELEGRAM_TOKEN"));
-    if (messageId !== undefined) await tg.edit(target, messageId, text);
-    else console.log(`SENT ${await tg.send(target, text)}`);
+    deliver =
+      messageId !== undefined
+        ? () => tg.edit(target, messageId, text)
+        : async () => console.log(`SENT ${await tg.send(target, text)}`);
   } else if (platform === "discord") {
     const messageId = present("edit");
     const thread = present("thread");
     const dc = new Discord(fetchHttp, realClock, token("DORI_DISCORD_TOKEN"));
-    if (messageId !== undefined) await dc.edit(to, messageId, text);
-    else console.log(`SENT ${await dc.send(thread ?? to, text)}`);
-  } else die(`unknown platform ${platform}`);
+    deliver =
+      messageId !== undefined
+        ? () => dc.edit(to, messageId, text)
+        : async () => console.log(`SENT ${await dc.send(thread ?? to, text)}`);
+  } else return die(`unknown platform ${platform}`);
+  const windowSeconds = values["allow-duplicate"] === true ? 0 : config.sendDedupeSeconds;
+  const outcome = await sendOnce(
+    { file: `${config.stateDir}/send-dedupe.sqlite`, windowSeconds, clock: realClock },
+    { platform, to, thread: opt("thread"), edit: opt("edit"), markdown, text },
+    deliver,
+  );
+  // Exit 0: a caller that read this as a failure would send the message yet again.
+  if (!outcome.sent)
+    console.log(
+      `DUPLICATE_SKIPPED ${platform}: this send already started ${outcome.agoSeconds}s ago (window ${windowSeconds}s), nothing sent; --allow-duplicate sends it again`,
+    );
 };
 
 const presence: Command = async ({ key }) => {

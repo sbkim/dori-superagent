@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import type { RuntimeKind, TerminalKind } from "../../../../src/runtime/types.ts";
-import { ConfigError, expandHome, isRecord } from "./config-values.ts";
+import { ConfigError, duration, expandHome, isRecord } from "./config-values.ts";
 import { type SpaceSettings, spaceSettings } from "./lane-placement.ts";
 import type { SupervisionOptions } from "./supervision-observe.ts";
 import type { CommitIdentity } from "./verify-pr-check.ts";
@@ -44,6 +44,8 @@ export type DoriConfig = SpaceSettings & {
   readonly goalMarker: string;
   /** How long `launch` waits for the agent's ready status and goal after it starts; a slow host is a host property. */
   readonly startupWaitSeconds: number;
+  /** How long `send` skips a repeat of the same message; 0 turns that off. */
+  readonly sendDedupeSeconds: number;
   readonly sessionsDir: string;
   readonly nudgeAfterMin: number;
   readonly postAfterMin: number;
@@ -73,6 +75,7 @@ export const defaultConfig = (home = homedir()): DoriConfig => ({
   launchKeywords: "ulw set goal and work",
   goalMarker: "Pursuing goal",
   startupWaitSeconds: 180,
+  sendDedupeSeconds: 120,
   sessionsDir: join(home, ".omo", "agent", "sessions"),
   nudgeAfterMin: 15,
   postAfterMin: 20,
@@ -191,13 +194,9 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     repoIdentities: repoIdentities(raw.repoIdentities),
     // Only a string is a marker: null or false would quietly turn the goal check off, and an object would never show.
     goalMarker: typeof raw.goalMarker === "string" ? raw.goalMarker : base.goalMarker,
-    // Only a nonnegative number is a wait: a string or null would otherwise end every launch at the first check.
-    startupWaitSeconds:
-      typeof raw.startupWaitSeconds === "number" &&
-      Number.isFinite(raw.startupWaitSeconds) &&
-      raw.startupWaitSeconds >= 0
-        ? raw.startupWaitSeconds
-        : base.startupWaitSeconds,
+    // A string or null must not end every launch at the first check, or quietly turn the duplicate guard off.
+    startupWaitSeconds: duration(raw.startupWaitSeconds, base.startupWaitSeconds),
+    sendDedupeSeconds: duration(raw.sendDedupeSeconds, base.sendDedupeSeconds),
     heavyMaxSlots: raw.heavyMaxSlots ?? (raw as { heavySlots?: number }).heavySlots ?? base.heavyMaxSlots,
     supervision: {
       ...base.supervision,

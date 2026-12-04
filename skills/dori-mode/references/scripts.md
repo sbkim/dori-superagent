@@ -33,6 +33,7 @@ Needs: bun 1.3+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`close
 | `agentCommand`, `defaultModel`, `launchKeywords` | `omo --model {model} {prompt}` | `launch` |
 | `goalMarker` | `Pursuing goal` | `launch`: the agent's status text while a goal is active, for agents without omo's goal record; empty turns the goal check off, and a value that is not a string uses the default |
 | `startupWaitSeconds` | 180 | `launch`: how long after the start it waits for the agent's ready status and goal; raise it on a slow host. A value that is not a nonnegative number uses the default |
+| `sendDedupeSeconds` | 120 | `send`: how long a repeat of the same message is skipped; `0` turns that off. A value that is not a nonnegative number uses the default |
 | `sessionsDir` | `~/.omo/agent/sessions` | session-id lookup |
 | `nudgeAfterMin`, `postAfterMin` | 15, 20 | `freshness` |
 | `closeAfterMin` | 5 | `watch` |
@@ -58,6 +59,7 @@ The CLI is a thin layer over typed modules you can import in your own scripts:
 | `src/messenger/typing.ts` | `typingWhile`: show typing while a piece of work runs, stop when it ends |
 | `src/messenger/voice.ts` | `transcribe`: voice note to text through your hook |
 | `src/messenger/thread-ledger.ts` | `ThreadLedger`: every thread the Dori posts in, persisted; given to `Slack`, it records each `chat.postMessage` (also raw `call`s) |
+| `src/messenger/send-dedupe.ts` | `sendOnce`: run a delivery unless the same message was claimed inside the window; what `dori send` uses |
 | `src/messenger/slack-inbound.ts` | `pollSlackInbound`: threads view, the ledger's threads and unread counts, deduplicated, own messages filtered |
 | `src/messenger/telegram-inbound.ts` | `pollTelegramInbound`: owner-gated `getUpdates` long-poll, persisted offset, DMs and the group gate |
 | `src/messenger/slack-presence.ts` | `slackPresence`: hold a user account active |
@@ -165,10 +167,17 @@ Prints `HOST_GUARD ALERT <reasons>` when load, free memory, free disk or the pan
 ### `dori can-launch`
 Prints `CAN_LAUNCH` and exits 0 when the host has room for another lane. Otherwise it prints `HOLD <reasons>` and exits 4. The reasons come from the guard's memory, disk and pane-count thresholds. CPU load alone never holds a launch, because it moves too fast to plan around.
 
-### `dori send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID] [--markdown]`
+### `dori send <slack|telegram|discord> --to TARGET --text TEXT [--thread ID] [--edit ID] [--markdown] [--allow-duplicate]`
 Posts a message, or edits one with `--edit`. Tokens come from `DORI_SLACK_TOKEN`, or when that is unset or empty from the file `DORI_SLACK_TOKEN_FILE` names (plus `DORI_SLACK_COOKIE` for a user token). The file must be a regular file you own and owner-only (`chmod 600`), checked and read through one open descriptor; a file open to group or others, owned by someone else, not a regular file (a FIFO never blocks the read), missing or empty is refused. Windows has no mode bits or uid to check, so there the file's ACL is the owner's to set, and `dori boot` prints `SLACK token-file: the token file's NTFS ACL is not checked on Windows; ...` as a reminder. Other tokens come from `DORI_TELEGRAM_TOKEN` or `DORI_DISCORD_TOKEN`. Text containing `$(` is refused, since it can only come from a shell string. Rate limits are retried with the server's wait time; other errors fail at once.
 
 `--markdown` (Slack only; the other platforms refuse it) sends the text as standard Markdown in a Block Kit [`markdown` block](https://docs.slack.dev/reference/block-kit/blocks/markdown-block/), which draws what mrkdwn cannot, headings and tables among it. Without the flag the message is the `text` field alone. Beside the block the message carries a plain `text` fallback for notifications and screen readers: the Markdown marks are taken out, a link reads `label (url)`, `&`, `<` and `>` inside code are escaped so quoted code never reads as a mention, and the fallback is cut with `...` at 4,000 characters, the most `chat.update` takes. The block always holds the whole text. A text over 12,000 characters, Slack's limit for a markdown block, is refused before anything is sent (exit 1, `slack markdown: text is N characters, ...`); it is never cut or split, so send it as several messages. Slack's other limits, such as a table's 100 rows, 20 columns and 10,000 characters of cells per message, are Slack's to enforce and come back as the API error. `--edit` with `--markdown` puts the new block on the message; `--edit` without it removes an earlier block and leaves the text.
+
+A repeat is skipped, because a caller whose tool call runs twice would otherwise post the message twice. The same platform, `--to`, `--thread`, `--edit`, `--markdown` and text again within `sendDedupeSeconds` (default 120) is not sent: `send` prints one line starting `DUPLICATE_SKIPPED` and exits 0, so the caller does not take it for a failure and try again. Two minutes covers a replayed or retried call, which comes seconds later, while a message you mean to repeat later still goes out; `--allow-duplicate` sends one right away, without reading or writing the record.
+
+- Runs started at the same moment send once: the claim is one write transaction in `<stateDir>/send-dedupe.sqlite`, taken before the request. Expired claims are dropped by the next send.
+- A send that fails gives its claim back, so the retry goes out. A process killed mid-send keeps it until the window ends, since the message may already be out. The window counts from when the send started.
+- For `--edit`, only a repeat of that message's latest edit is skipped, so changing it back to an earlier text goes out.
+- The guard is in `dori send`. A hook has it when its command ends in `dori send`; the library classes (`Slack`, `Telegram`, `Discord`) send on every call, and two homes with separate state dirs do not see each other's claims.
 
 ### `dori presence <slack|discord>`
 Keeps the account shown as online until stopped.
