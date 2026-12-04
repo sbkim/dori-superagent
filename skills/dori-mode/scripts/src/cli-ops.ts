@@ -117,8 +117,9 @@ export const opsCommands: Readonly<Record<string, Command>> = {
   watch: async ({ deps }) => {
     console.log("LANE_WATCH_READY");
     for (;;) {
-      for (const line of await watchTick(deps).catch((e: unknown) => [`LANE_WATCH_WARN ${String(e).slice(0, 200)}`]))
-        console.log(line);
+      await watchTick(deps, (line) => console.log(line)).catch((e: unknown) =>
+        console.log(`LANE_WATCH_WARN ${String(e).slice(0, 200)}`),
+      );
       await Bun.sleep(30_000);
     }
   },

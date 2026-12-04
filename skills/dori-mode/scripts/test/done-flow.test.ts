@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
 import { claimDone, closeLane, objectDone, watchTick } from "../src/done-flow.ts";
-import { type Lane, statusOf } from "../src/registry.ts";
+import { type Lane, Registry, statusOf, withStatus } from "../src/registry.ts";
+import type { Runner } from "../src/run.ts";
 import { depsFor, fakeClock, newWorld, sent, withState, type World, WT } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
@@ -144,6 +145,59 @@ test("a watcher restarted inside the window keeps the original deadline and anno
   expect(afterRestart).toEqual([]);
   expect(settled[0]).toStartWith("LANE_CLOSED demo-lane");
   expect(closedVia()).toHaveLength(1);
+});
+
+const byLead = async (status: "closed" | "verified-done"): Promise<Lane> =>
+  withStatus((await at(T0).registry.read("demo-lane")) ?? lane, status, "by the lead", new Date(T0).toISOString());
+
+test("a lane closed or verified after the watcher listed it gets no claim line and keeps its record", async () => {
+  for (const status of ["closed", "verified-done"] as const) {
+    await claimDone(at(T0), lane, "merged acme/app#1");
+    const settled = await byLead(status);
+    const deps = at(T0 + MIN);
+    // The lead acts between the watcher's list and its turn for this lane.
+    const registry = Object.assign(new Registry(state.dir), {
+      list: async () => {
+        const listed = await deps.registry.list();
+        await deps.registry.write(settled);
+        return listed;
+      },
+    });
+    expect(await watchTick({ ...deps, registry })).toEqual([]);
+    expect(await deps.registry.read("demo-lane")).toEqual(settled);
+  }
+});
+
+test("a lane closed while its Done signals are being checked stays closed, with no objection", async () => {
+  world.issueState = "OPEN";
+  await claimDone(at(T0), lane, "merged acme/app#1");
+  await watchTick(at(T0 + MIN));
+  const settled = await byLead("closed");
+  const deps = at(T0 + 6 * MIN);
+  let leadClose: Promise<void> | undefined;
+  const run: Runner = async (argv, opts) => {
+    if (argv[0] === "gh") {
+      leadClose ??= deps.registry.write(settled);
+      await leadClose;
+    }
+    return deps.run(argv, opts);
+  };
+  expect(await watchTick({ ...deps, run })).toEqual([]);
+  expect(await deps.registry.read("demo-lane")).toEqual(settled);
+});
+
+test("a claim line is handed out as it is decided, not after the rest of the tick", async () => {
+  await claimDone(at(T0), lane, "merged acme/app#1 abc123");
+  const deps = at(T0 + 6 * MIN);
+  const handed: string[] = [];
+  let handedAtFirstCheck: string[] | undefined;
+  const run: Runner = async (argv, opts) => {
+    if (argv[0] === "gh") handedAtFirstCheck ??= [...handed];
+    return deps.run(argv, opts);
+  };
+  const lines = await watchTick({ ...deps, run }, (line) => handed.push(line));
+  expect(handedAtFirstCheck).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123"]);
+  expect(handed).toEqual(lines);
 });
 
 test("closing directly refuses while a signal is not live and leaves the pane alone", async () => {

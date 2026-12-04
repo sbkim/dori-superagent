@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 
 import { type DoriConfig, fill } from "./config.ts";
 import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/types.ts";
-import { type Lane, type Registry, sessionOf, statusOf, withStatus } from "./registry.ts";
+import { type Claim, type Lane, type Registry, sessionOf, statusOf, withStatus } from "./registry.ts";
 import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from "./run.ts";
 import { sendVerified } from "./sessions.ts";
 import { checkDone, type SignalIo } from "./signals.ts";
@@ -181,16 +181,34 @@ const closeSession = async (deps: FlowDeps, ref: SessionRef): Promise<string> =>
   }
 };
 
-const settle = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<string> => {
-  const blocked = await unpushedWork(deps, lane);
-  if (blocked.length) return objectDone(deps, lane, blocked);
-  const failing = (await checkDone(lane.done, deps.run, signalIo(deps, lane)))
+type ClaimedLane = Lane & { readonly claim: Claim };
+
+/**
+ * The lane as it is now, when its claim still awaits a verdict. A watcher's earlier read goes stale while other lanes
+ * settle and while this lane's own Done signals are checked, and the lead may close or object in the meantime.
+ */
+const claimedLane = async (deps: FlowDeps, key: string): Promise<ClaimedLane | undefined> => {
+  const lane = await deps.registry.read(key);
+  return lane?.claim && statusOf(lane) === "done-claimed" ? { ...lane, claim: lane.claim } : undefined;
+};
+
+const blockers = async (deps: FlowDeps, lane: Lane): Promise<string[]> => {
+  const unpushed = await unpushedWork(deps, lane);
+  if (unpushed.length) return unpushed;
+  return (await checkDone(lane.done, deps.run, signalIo(deps, lane)))
     .filter((c) => !c.ok)
     .map((c) => `${c.signal} -> ${c.detail}`);
-  if (failing.length) return objectDone(deps, lane, failing);
-  const verified = withStatus(lane, "verified-done", "Done signals read back live", iso(deps.clock));
+};
+
+const settle = async (deps: FlowDeps, lane: ClaimedLane): Promise<string | undefined> => {
+  const reasons = await blockers(deps, lane);
+  // Closed, objected to or claimed anew while the checks ran: that stands, and nothing is written over it.
+  const current = await claimedLane(deps, lane.key);
+  if (current?.claim.at !== lane.claim.at) return undefined;
+  if (reasons.length) return objectDone(deps, current, reasons);
+  const verified = withStatus(current, "verified-done", "Done signals read back live", iso(deps.clock));
   await deps.registry.write(verified);
-  const result = await closeLane(deps, verified, `Done: ${evidence}`);
+  const result = await closeLane(deps, verified, `Done: ${current.claim.evidence}`);
   if (!result.closed)
     return objectDone(
       deps,
@@ -200,19 +218,25 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<str
   return `LANE_CLOSED ${lane.key} ${result.lines.at(-1)?.split(" ").slice(2).join(" ") ?? ""}`;
 };
 
-export const watchTick = async (deps: FlowDeps): Promise<string[]> => {
+/** One watcher sweep. `emit` gets each line as it is decided; one held to the end of a long sweep can arrive stale. */
+export const watchTick = async (deps: FlowDeps, emit: (line: string) => void = () => {}): Promise<string[]> => {
   const out: string[] = [];
+  const say = (line: string): void => {
+    out.push(line);
+    emit(line);
+  };
   for (const listed of await deps.registry.list()) {
-    if (statusOf(listed) !== "done-claimed" || !listed.claim) continue;
-    let lane = listed;
-    const claim = listed.claim;
-    if (!claim.emitted) {
-      out.push(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${claim.evidence}`);
-      lane = { ...lane, claim: { ...claim, emitted: true } };
+    if (statusOf(listed) !== "done-claimed") continue;
+    let lane = await claimedLane(deps, listed.key);
+    if (!lane) continue;
+    if (!lane.claim.emitted) {
+      lane = { ...lane, claim: { ...lane.claim, emitted: true } };
       await deps.registry.write(lane);
+      say(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${lane.claim.evidence}`);
     }
-    if (deps.clock.now() - Date.parse(claim.at) < windowMs(deps)) continue;
-    out.push(await settle(deps, lane, claim.evidence));
+    if (deps.clock.now() - Date.parse(lane.claim.at) < windowMs(deps)) continue;
+    const verdict = await settle(deps, lane);
+    if (verdict) say(verdict);
   }
   return out;
 };
