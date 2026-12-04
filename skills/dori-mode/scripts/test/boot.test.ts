@@ -91,7 +91,7 @@ test("boot reports vanished panes, journals and stale watches, and writes nothin
   expect(result.lines).toContain(
     "VANISHED api-release pane=w1:p8 status=working; registry and worktrees preserved; no relaunch",
   );
-  expect(result.lines).toContain("UNREGISTERED w2:p1");
+  expect(result.lines.some((l) => l.startsWith("UNREGISTERED"))).toBe(false);
   expect(result.lines).toContain(
     "REPORT api-release kind=halted at=2026-01-01T12:00:00.000Z state=halted registryStatus=working",
   );
@@ -128,8 +128,8 @@ test("a closed lane owns no pane, so a pane left behind by a failed close is unr
   await deps.registry.write(lane("current", "working", "w2:p2"));
   // When boot runs; then the leftover pane is listed and only the open lane counts as registered.
   const result = await bootCheck(deps);
-  expect(result.lines).toContain("PANES lead=w2:p1 leadState=live registeredLive=1 vanished=0 unregistered=2");
-  expect(result.lines).toContain("UNREGISTERED w2:p1 w2:p3");
+  expect(result.lines).toContain("PANES lead=w2:p1 leadState=live registeredLive=1 vanished=0 unregistered=1");
+  expect(result.lines).toContain("UNREGISTERED w2:p3");
 });
 
 test("an unreadable lane file is named and the other lanes are still checked", async () => {
@@ -174,7 +174,7 @@ test("a verified-done lane whose pane is gone is not flagged VANISHED", async ()
   expect(result.lines.filter((l) => l.startsWith("VANISHED"))).toEqual([
     "VANISHED working pane=w1:p8 status=working; registry and worktrees preserved; no relaunch",
   ]);
-  expect(result.lines).toContain("PANES lead=w2:p1 leadState=live registeredLive=0 vanished=1 unregistered=1");
+  expect(result.lines).toContain("PANES lead=w2:p1 leadState=live registeredLive=0 vanished=1 unregistered=0");
 });
 
 test("a journal-done lane whose pane is gone is finished in both checks: not VANISHED, and its watch is offered for cleanup", async () => {
@@ -193,7 +193,7 @@ test("a journal-done lane whose pane is gone is finished in both checks: not VAN
   // When boot runs; then the lane is not flagged and its watch is a cleanup candidate.
   const result = await bootCheck(deps);
   expect(result.lines.some((l) => l.startsWith("VANISHED"))).toBe(false);
-  expect(result.lines).toContain("PANES lead=w2:p1 leadState=live registeredLive=0 vanished=0 unregistered=1");
+  expect(result.lines).toContain("PANES lead=w2:p1 leadState=live registeredLive=0 vanished=0 unregistered=0");
   expect(result.lines).toContain(
     "MONITORS cleanupCandidates=1 deliveryPaused=0 expired=0 (from metadata; liveness unverified)",
   );

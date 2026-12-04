@@ -1,7 +1,12 @@
 import { formatRef, type SessionInfo } from "../../../../src/runtime/types.ts";
+import type { DoriConfig } from "./config.ts";
 import { type Lane, sessionOf, statusOf } from "./registry.ts";
 
 export type PaneState = "live" | "vanished" | "unassigned";
+
+/** Panes that never belong to a lane, so no check reports them: the lead's own and `ignorePanes`. */
+export const nonLanePanes = (config: Pick<DoriConfig, "leadPane" | "ignorePanes">): ReadonlySet<string> =>
+  new Set([config.leadPane, ...config.ignorePanes].filter(Boolean));
 
 /** Each lane against the live sessions (live, vanished or never assigned), and the live sessions no open lane owns. */
 export const reconcilePanes = (

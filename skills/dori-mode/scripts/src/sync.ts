@@ -1,5 +1,6 @@
 import { formatRef } from "../../../../src/runtime/types.ts";
 import type { FlowDeps } from "./done-flow.ts";
+import { nonLanePanes } from "./reconcile.ts";
 import { statusOf } from "./registry.ts";
 import { runtimesOf } from "./run.ts";
 import { procTable, resolveSession } from "./session-id.ts";
@@ -43,7 +44,7 @@ export const syncRegistry = async (deps: FlowDeps, write: boolean): Promise<Sync
     });
   }
   const owned = new Set(lanes.flatMap((l) => (l.sessionRef ? [formatRef(l.sessionRef)] : [])));
-  const skip = new Set([deps.config.leadPane, ...deps.config.ignorePanes]);
+  const skip = nonLanePanes(deps.config);
   const watched = deps.config.workspaces.length > 0 ? await listWatched(rts, deps.config.workspaces, lanes) : sessions;
   const unregistered: SyncRow[] = [];
   for (const s of watched) {

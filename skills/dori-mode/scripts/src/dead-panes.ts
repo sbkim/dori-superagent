@@ -1,4 +1,5 @@
 import type { DoriConfig } from "./config.ts";
+import { nonLanePanes } from "./reconcile.ts";
 import { Registry } from "./registry.ts";
 import { type ChosenRuntimes, type Runner, runtimesFor } from "./run.ts";
 import { ALIVE_STATUSES, listWatched, readScreen } from "./sessions.ts";
@@ -25,7 +26,7 @@ export const deadPaneTick = async (
   rts: ChosenRuntimes = runtimesFor(config, process.env, run),
 ): Promise<string[]> => {
   const out: string[] = [];
-  const skip = new Set([config.leadPane, ...config.ignorePanes].filter(Boolean));
+  const skip = nonLanePanes(config);
   const marked = (tail: string) => config.deadPanePatterns.some((p) => tail.includes(p.toLowerCase()));
   const lanes = await new Registry(config.stateDir).open();
   for (const session of await listWatched(rts, config.workspaces, lanes)) {

@@ -4,6 +4,7 @@ import type { Runtimes } from "../../../../src/runtime/registry.ts";
 import type { RuntimeKind, SessionInfo } from "../../../../src/runtime/types.ts";
 import type { DoriConfig } from "./config.ts";
 import { type BootLane, finished } from "./boot-monitors.ts";
+import { nonLanePanes } from "./reconcile.ts";
 import { sessionOf } from "./registry.ts";
 import { ALIVE_STATUSES } from "./sessions.ts";
 
@@ -25,7 +26,7 @@ export const workspaceCheck = (
   if (config.laneWorkspace && !config.workspaces.includes(config.laneWorkspace))
     return [`CONFIG_WARN ${filter} does not include laneWorkspace=${config.laneWorkspace}`];
   if (!sessions) return [];
-  const skip = new Set([config.leadPane, ...config.ignorePanes].filter(Boolean));
+  const skip = nonLanePanes(config);
   const agents = sessions.filter(
     (s) =>
       s.ref.runtime === kind &&

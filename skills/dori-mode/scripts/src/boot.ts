@@ -6,7 +6,7 @@ import type { Slack } from "./messenger/slack.ts";
 import { driftCheck, workspaceCheck } from "./boot-checks.ts";
 import { type BootLane, finished, monitorCleanup, readMonitorManifests } from "./boot-monitors.ts";
 import { type Lane, statusOf } from "./registry.ts";
-import { reconcilePanes } from "./reconcile.ts";
+import { nonLanePanes, reconcilePanes } from "./reconcile.ts";
 import { runtimesOf } from "./run.ts";
 import { listSessions } from "./sessions.ts";
 import { ReportError, type Reports } from "./reports.ts";
@@ -143,17 +143,19 @@ export const bootCheck = async (deps: BootDeps): Promise<{ exitCode: number; lin
   if (panes) {
     const result = reconcilePanes(lanes, panes);
     const lead = deps.config.leadPane;
+    const skip = nonLanePanes(deps.config);
+    const unregistered = result.unregistered.filter((id) => !skip.has(id));
     // A finished lane (closed, verified-done, or a done journal) is done with its pane, as in cleanup; only the others are worth flagging.
     const done = new Set(lanes.filter(finished).map((lane) => lane.key));
     const vanished = result.lanes.filter((lane) => lane.paneState === "vanished" && !done.has(lane.key));
     lines.push(
-      `PANES lead=${lead || "unconfigured"} leadState=${panes.some((p) => p.ref.id === lead) ? "live" : "missing"} registeredLive=${result.lanes.filter((l) => l.paneState === "live" && l.status !== "closed").length} vanished=${vanished.length} unregistered=${result.unregistered.length}`,
+      `PANES lead=${lead || "unconfigured"} leadState=${panes.some((p) => p.ref.id === lead) ? "live" : "missing"} registeredLive=${result.lanes.filter((l) => l.paneState === "live" && l.status !== "closed").length} vanished=${vanished.length} unregistered=${unregistered.length}`,
     );
     for (const lane of vanished)
       lines.push(
         `VANISHED ${lane.key} pane=${lane.pane} status=${lane.status}; registry and worktrees preserved; no relaunch`,
       );
-    if (result.unregistered.length) lines.push(`UNREGISTERED ${result.unregistered.join(" ")}`);
+    if (unregistered.length) lines.push(`UNREGISTERED ${unregistered.join(" ")}`);
     const drift = await driftCheck(rts, lanes, panes);
     lines.push(...drift.lines);
     if (drift.failed) failed = true;
