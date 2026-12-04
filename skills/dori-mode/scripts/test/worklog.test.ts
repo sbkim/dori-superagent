@@ -146,3 +146,24 @@ test("concurrent CLI adds from separate processes lose no item, in the record or
     state.done();
   }
 });
+
+test("an option a worklog subcommand does not take is refused by name and nothing is written", async () => {
+  // Given one open item.
+  const state = withState();
+  try {
+    const invoke = cliIn(state.dir);
+    const log = new Worklog(state.dir);
+    const item = log.add("Real request", "slack:D1/3.1", T0);
+    const before = readFileSync(log.path, "utf8");
+    // When options are passed that the subcommand does not take (the first call once stored the --next text as title).
+    const add = await invoke("worklog", "add", "--source", "slack:D1/3.2", "--text", "the request", "--next", "step");
+    const next = await invoke("worklog", "next", item.id, "run it", "--force");
+    // Then each is a usage error naming them, and the record is unchanged.
+    expect([add.code, next.code]).toEqual([1, 1]);
+    expect(add.err).toContain("unknown option --text, --next");
+    expect(next.err).toContain("unknown option --force");
+    expect(readFileSync(log.path, "utf8")).toBe(before);
+  } finally {
+    state.done();
+  }
+});

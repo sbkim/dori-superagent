@@ -92,7 +92,32 @@ const lesson: Command = async (cli) => {
   }
 };
 
+/** The options each worklog subcommand takes, and the form its usage error shows. */
+const WORKLOG_FORMS: Readonly<Record<string, { readonly options: readonly string[]; readonly usage: string }>> = {
+  add: {
+    options: ["source"],
+    usage: "add <title> --source REF   (a next step is set after: worklog next <id> <text>)",
+  },
+  next: { options: [], usage: "next <id> <text>" },
+  note: { options: [], usage: "note <id> <text>" },
+  close: { options: ["result"], usage: "close <id> --result TEXT" },
+  list: { options: ["open"], usage: "list [--open]" },
+};
+
+// parseArgs is lenient (strict: false): an option it does not know becomes a flag and that option's value a positional,
+// which would be stored as the title or the text. So worklog names any option its subcommand does not take.
+const checkWorklogOptions = (key: string | undefined, values: Cli["values"]): void => {
+  const form = key !== undefined && Object.hasOwn(WORKLOG_FORMS, key) ? WORKLOG_FORMS[key] : undefined;
+  if (!form) return;
+  const unknown = Object.keys(values).filter((name) => !form.options.includes(name));
+  if (unknown.length)
+    die(
+      `worklog ${key}: unknown option ${unknown.map((name) => `--${name}`).join(", ")}\nusage: dori worklog ${form.usage}`,
+    );
+};
+
 const worklog: Command = async ({ key, positionals, values, need, config }) => {
+  checkWorklogOptions(key, values);
   const worklog = new Worklog(config.stateDir);
   const id = () => positionals[1] ?? die(`worklog ${key} needs an item id`);
   const text = () => positionals.slice(2).join(" ").trim() || die(`worklog ${key} needs text`);
