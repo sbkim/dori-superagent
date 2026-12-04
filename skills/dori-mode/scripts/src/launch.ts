@@ -1,7 +1,8 @@
 import { resolve } from "node:path";
 import { configPath, fill } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { laneGoalActive } from "./goal-record.ts";
+import { markGoalPending } from "./goal-pending.ts";
+import { goalShown, laneGoalStatus } from "./goal-record.ts";
 import { lanePlacement } from "./lane-placement.ts";
 import { BRIEF_START, cliCommand, footer, leadSendArgv, originalBrief, quoteForPane } from "./launch-footer.ts";
 import type { Runtimes } from "../../../../src/runtime/registry.ts";
@@ -36,18 +37,6 @@ const FIRST_CHECK_MS = 20_000;
 const RECHECK_MS = 10_000;
 const ready = (s: string | undefined): boolean => s === "idle" || s === "working";
 const unreported = (s: string | undefined): boolean => s === undefined || s === "unknown";
-// `goalMarker` is the agent's status text while a goal is active (omo: `Pursuing goal`). A lane that starts but never
-// sets its goal stops after its first turn, so a ready status alone is not a good start. The status line shares its row
-// with other extensions' status text, so the marker is matched in the footer (the last lines), never in agent output
-// that quotes it. An empty marker turns the check off. The footer is cut to the pane's width (a narrow pane shows
-// "Pur..."), so omo's own goal record for the lane's session counts too, whatever the width (#122).
-const goalShown = (screen: string, marker: string): boolean =>
-  screen
-    .split("\n")
-    .filter((s) => s.trim())
-    .slice(-3)
-    .join("\n")
-    .includes(marker);
 
 export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promise<void> => {
   if (!LANE_KEY.test(input.key)) throw new LaunchError(`key must match ${LANE_KEY}`);
@@ -176,17 +165,14 @@ const startLane = async (
   } catch (e) {
     return { lane, startup: `STARTUP_ERROR ${input.key} ${pane}: start failed: ${lastLines(String(e))}` };
   }
-  const startup = await startupCheck(deps, rts, ref, input.key, cwd);
+  const startup = await startupCheck(deps, rts, ref, lane);
   return { lane, startup: (await closedMeanwhile(deps, rts, ref, input.key)) ? `STARTUP_DONE ${input.key}` : startup };
 };
 
-const startupCheck = async (
-  deps: FlowDeps,
-  rts: Runtimes,
-  ref: SessionRef,
-  key: string,
-  cwd: string,
-): Promise<string> => {
+// A lane that starts but never sets its goal stops after its first turn, so a ready status alone is not a good start.
+// An empty `goalMarker` turns the goal check off.
+const startupCheck = async (deps: FlowDeps, rts: Runtimes, ref: SessionRef, lane: Lane): Promise<string> => {
+  const { key } = lane;
   const pane = ref.id;
   const started = deps.clock.now();
   await deps.clock.sleep(FIRST_CHECK_MS);
@@ -201,14 +187,21 @@ const startupCheck = async (
   // the goal wait. A lookup error, a `shell` or any other status ends the launch below at once.
   if (ready(status) || (unreported(status) && !error)) {
     const marker = deps.config.goalMarker;
+    // The session may be older than the moment start returned, so it is matched from the launch's own opening.
+    const cwd = lane.cwd ?? deps.config.defaultCwd;
     const hasGoal = (shown: string): boolean =>
-      goalShown(shown, marker) || laneGoalActive(deps.config.sessionsDir, cwd, key, started);
+      goalShown(shown, marker) ||
+      laneGoalStatus(deps.config.sessionsDir, cwd, key, Date.parse(lane.openedAt)) === "active";
     const rechecks = Math.max(0, Math.ceil((deps.config.startupWaitSeconds * 1000 - FIRST_CHECK_MS) / RECHECK_MS));
     let shown = screen;
     let current = status;
     for (let check = 0; !ready(current) || (marker && !hasGoal(shown)); check++) {
       if (check >= rechecks) {
         const waited = Math.round((deps.clock.now() - started) / 1000);
+        if (current === "working") {
+          await markGoalPending(deps, key);
+          return `STARTUP_GOAL_PENDING ${key} ${pane}: the agent is working but has set no goal after ${waited} s; dori watch looks again; last lines: ${lastLines(shown)}`;
+        }
         return ready(current)
           ? `STARTUP_NO_GOAL ${key} ${pane}: the agent is running but shows no goal after ${waited} s; last lines: ${lastLines(shown)}`
           : `STARTUP_UNCONFIRMED ${key} ${pane}: no ready agent status (${current ?? "none"}) after ${waited} s; last lines: ${lastLines(shown)}`;

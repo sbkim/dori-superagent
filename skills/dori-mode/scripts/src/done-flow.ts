@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 
 import { type DoriConfig, fill } from "./config.ts";
 import { AGENT_SESSION_KINDS, type SessionRef } from "../../../../src/runtime/types.ts";
+import { goalPendingTick } from "./goal-pending.ts";
 import { type Claim, type Lane, type Registry, sessionOf, statusOf, withStatus } from "./registry.ts";
 import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from "./run.ts";
 import { sendVerified } from "./sessions.ts";
@@ -238,5 +239,6 @@ export const watchTick = async (deps: FlowDeps, emit: (line: string) => void = (
     const verdict = await settle(deps, lane);
     if (verdict) say(verdict);
   }
+  await goalPendingTick(deps, say);
   return out;
 };

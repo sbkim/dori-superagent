@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
 import { launchLane } from "../src/launch.ts";
 import { depsFor, fakeClock, newWorld, withoutDoriEnv, withState, type World } from "./fakes.ts";
+import { omoSession } from "./goal-store.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 let state: ReturnType<typeof withState>;
@@ -24,31 +25,9 @@ test("a narrow pane that cuts the goal footer short reads STARTUP_OK when the la
   const brief = join(state.dir, "brief.md");
   const sessionsDir = join(state.dir, "sessions");
   const store = join(sessionsDir, "--repo--");
-  mkdirSync(join(store, "extensions", "goal"), { recursive: true });
-  let n = 0;
   const session = (at: string, lane: string, status: string | null) => {
-    const id = `01a1b6d8-0000-7000-8000-${String(++n).padStart(12, "0")}`;
-    const prompt = `ulw set goal and work. Read and execute the lane brief at ${brief} in full. You are the ${lane} lane; report as the brief's footer says.`;
-    writeFileSync(
-      join(store, `${at.replace(/:/g, "-").replace(".", "-")}_${id}.jsonl`),
-      [
-        { type: "session", version: 3, id, timestamp: at, cwd: "/repo" },
-        {
-          type: "message",
-          id: "m1",
-          parentId: null,
-          timestamp: at,
-          message: { role: "user", content: [{ type: "text", text: prompt }] },
-        },
-      ]
-        .map((line) => JSON.stringify(line))
-        .join("\n") + "\n",
-    );
-    if (status)
-      writeFileSync(
-        join(store, "extensions", "goal", `${id}.json`),
-        JSON.stringify({ version: 1, goal: { id: `g${n}`, threadId: id, objective: "ship it", status } }),
-      );
+    const setGoal = omoSession(store, at, lane);
+    if (status) setGoal(status);
   };
   const launch = async (key: string): Promise<string> => {
     writeFileSync(brief, "# brief\n");
@@ -68,7 +47,7 @@ test("a narrow pane that cuts the goal footer short reads STARTUP_OK when the la
           return {
             code: 0,
             out: JSON.stringify({
-              result: { panes: [{ pane_id: "w:p9", workspace_id: "w", agent: "pi", agent_status: "working" }] },
+              result: { panes: [{ pane_id: "w:p9", workspace_id: "w", agent: "pi", agent_status: "idle" }] },
             }),
             err: "",
           };

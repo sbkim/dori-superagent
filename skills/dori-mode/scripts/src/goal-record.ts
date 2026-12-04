@@ -37,14 +37,28 @@ const readText = (path: string): string | undefined => {
   }
 };
 
-/** True when the omo session this launch started for lane `key` in `cwd` holds an active goal. */
-export const laneGoalActive = (sessionsDir: string, cwd: string, key: string, since: number): boolean => {
+/**
+ * Whether `marker`, the agent's status text while a goal is active (omo: `Pursuing goal`), shows in the screen's footer.
+ * The status line shares its row with other extensions' status text, so the marker is matched in the last lines, never
+ * in agent output that quotes it. The footer is cut to the pane's width (a narrow pane shows "Pur..."), so omo's own
+ * goal record counts too, whatever the width (#122).
+ */
+export const goalShown = (screen: string, marker: string): boolean =>
+  screen
+    .split("\n")
+    .filter((s) => s.trim())
+    .slice(-3)
+    .join("\n")
+    .includes(marker);
+
+/** The goal status of the omo session started for lane `key` in `cwd` at or after `since`; undefined with no goal. */
+export const laneGoalStatus = (sessionsDir: string, cwd: string, key: string, since: number): string | undefined => {
   const dir = sessionDirFor(sessionsDir, cwd);
   let names: string[];
   try {
     names = readdirSync(dir);
   } catch {
-    return false; // no omo session store for this cwd: another agent, or omo has not written the session yet
+    return undefined; // no omo session store for this cwd: another agent, or omo has not written the session yet
   }
   const lane = `You are the ${key} lane`;
   for (const name of names) {
@@ -52,12 +66,13 @@ export const laneGoalActive = (sessionsDir: string, cwd: string, key: string, si
     if (!session || session.at < since - CLOCK_SLACK_MS) continue;
     if (!firstUserText(readText(join(dir, name)) ?? "").includes(lane)) continue;
     const record = readText(join(dir, "extensions", "goal", `${encodeURIComponent(session.id)}.json`));
-    if (record === undefined) return false;
+    if (record === undefined) return undefined;
     try {
-      return (JSON.parse(record) as { goal?: { status?: unknown } | null }).goal?.status === "active";
+      const status = (JSON.parse(record) as { goal?: { status?: unknown } | null }).goal?.status;
+      return typeof status === "string" ? status : undefined;
     } catch {
-      return false; // a record caught mid-write reads as no goal here; the next check reads it again
+      return undefined; // a record caught mid-write reads as no goal here; the next check reads it again
     }
   }
-  return false;
+  return undefined;
 };
