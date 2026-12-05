@@ -80,7 +80,7 @@ ENV BUN_INSTALL=/usr/local
 RUN bun install -g agent-messenger@${AGENT_MESSENGER_VERSION} omo-ai@${OMO_VERSION}
 
 # the dori harness itself, pinned commit; the skill's scripts get their deps baked in
-RUN git clone -q https://github.com/sisyphuslabs/dori-superagent.git /opt/dori-superagent \
+RUN git clone -q https://github.com/sbkim/dori-superagent.git /opt/dori-superagent \
     && git -C /opt/dori-superagent checkout -q "${DORI_REF}" \
     && rm -rf /opt/dori-superagent/.git \
     && bun install --cwd /opt/dori-superagent/skills/dori-mode/scripts \

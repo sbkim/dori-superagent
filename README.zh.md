@@ -58,7 +58,7 @@ Slack、Discord 和 Telegram 都在 `skills/dori-mode/scripts/src/messenger/` �
 你需要 herdr、Bun 1.4.5 或更新版本、git，以及 GitHub CLI `gh`。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sbkim/dori-superagent/main/install.sh | bash
 ```
 
 这会把本仓库克隆到 `~/.dori/src`，把 skill 链接到 `~/.agents/skills/dori-mode`，把 `dori` 链接到你的 PATH 上，并把一份示例配置复制到 `~/.dori/config.json`。至少要修改 `leadPane`（你自己的 herdr pane，用 `herdr pane current` 查看）、`laneWorkspace` 和 `defaultCwd`。
@@ -72,7 +72,7 @@ curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/i
 你需要 Bun 1.4.5 或更新版本、herdr、omo，以及 `gh`（用于 PR head SHA、检查和 merge）。
 
 ```sh
-git clone https://github.com/sisyphuslabs/dori-superagent
+git clone https://github.com/sbkim/dori-superagent
 cd dori-superagent
 bun install
 bun link   # puts `dori` on your PATH
