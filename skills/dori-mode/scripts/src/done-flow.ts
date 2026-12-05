@@ -8,6 +8,7 @@ import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from ".
 import { sendVerified } from "./sessions.ts";
 import { checkDone, type SignalIo } from "./signals.ts";
 import { laneProcesses, stopLeftovers } from "./lane-processes.ts";
+import { memoryDirtyLine } from "./memory-guard.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
 
@@ -147,6 +148,8 @@ export const closeLane = async (
     if (!closed.endsWith("not closed")) cleanup.push(await stopLeftovers(deps.run, procs));
   }
   const root = lane.cwd ?? deps.config.defaultCwd;
+  const memory = await memoryDirtyLine(deps.run, deps.config.memoryAgentsDir, root, lane.key);
+  if (memory) lines.push(memory);
   for (const wt of (await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd])).filter(exists)) {
     const r = await deps.run(["git", "-C", root, "worktree", "remove", wt]);
     cleanup.push(r.code === 0 ? `worktree ${wt} removed` : `worktree ${wt} kept: ${r.err.slice(0, 120)}`);
@@ -201,22 +204,21 @@ const blockers = async (deps: FlowDeps, lane: Lane): Promise<string[]> => {
     .map((c) => `${c.signal} -> ${c.detail}`);
 };
 
-const settle = async (deps: FlowDeps, lane: ClaimedLane): Promise<string | undefined> => {
+const settle = async (deps: FlowDeps, lane: ClaimedLane): Promise<string[]> => {
   const reasons = await blockers(deps, lane);
   // Closed, objected to or claimed anew while the checks ran: that stands, and nothing is written over it.
   const current = await claimedLane(deps, lane.key);
-  if (current?.claim.at !== lane.claim.at) return undefined;
-  if (reasons.length) return objectDone(deps, current, reasons);
+  if (current?.claim.at !== lane.claim.at) return [];
+  if (reasons.length) return [await objectDone(deps, current, reasons)];
   const verified = withStatus(current, "verified-done", "Done signals read back live", iso(deps.clock));
   await deps.registry.write(verified);
   const result = await closeLane(deps, verified, `Done: ${current.claim.evidence}`);
-  if (!result.closed)
-    return objectDone(
-      deps,
-      (await deps.registry.read(lane.key)) ?? verified,
-      result.lines.filter((l) => l.startsWith("SIGNAL NOT")),
-    );
-  return `LANE_CLOSED ${lane.key} ${result.lines.at(-1)?.split(" ").slice(2).join(" ") ?? ""}`;
+  if (!result.closed) {
+    const notLive = result.lines.filter((l) => l.startsWith("SIGNAL NOT"));
+    return [await objectDone(deps, (await deps.registry.read(lane.key)) ?? verified, notLive)];
+  }
+  const memory = result.lines.filter((l) => l.startsWith("MEMORY_"));
+  return [`LANE_CLOSED ${lane.key} ${result.lines.at(-1)?.split(" ").slice(2).join(" ") ?? ""}`, ...memory];
 };
 
 /** One watcher sweep. `emit` gets each line as it is decided; one held to the end of a long sweep can arrive stale. */
@@ -236,8 +238,7 @@ export const watchTick = async (deps: FlowDeps, emit: (line: string) => void = (
       say(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${lane.claim.evidence}`);
     }
     if (deps.clock.now() - Date.parse(lane.claim.at) < windowMs(deps)) continue;
-    const verdict = await settle(deps, lane);
-    if (verdict) say(verdict);
+    for (const verdict of await settle(deps, lane)) say(verdict);
   }
   await goalPendingTick(deps, say);
   return out;

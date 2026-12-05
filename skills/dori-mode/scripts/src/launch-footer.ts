@@ -68,6 +68,7 @@ export const footer = (
           ),
         ]
       : []),
+    '- Memory goes through the memory tool only, and every memory write finishes before you report done or claim done: closing the lane stops a write in flight and leaves the memory repo dirty. Never create or edit files under ~/.omo/memory with write, edit or a shell, never hand-write a provenance: line, and never stage, commit or reset in a memory repo. If the memory tool refuses (for example "Memory repo has uncommitted changes"), do not work around it: skip that write, put the fact and the refusal text in your result file, and name both in your next report to the lead.',
     `- Before claiming PR work done, run ${cli} verify-pr <owner/repo> <number>. A PR with source fix commits must change a test or carry a "No test: <reason>" line in its body; a fix commit without its own test is a warning. Run the printed UI test loop at the reported head before calling those tests stable.`,
     `- After each completed step: ${cli} checkpoint ${lane.key} --step <unique-step> --result <result> --evidence <path-or-URL> [--remote-effect <completed-push/merge/deploy-receipt>] (one flag per receipt).`,
     `- On resume, run ${cli} checkpoints ${lane.key} before doing work. Never repeat a recorded remote side effect. If a crash may have happened between the remote action and checkpoint, read the live remote receipt first and use the service's idempotency key; a local journal cannot make that remote action atomic.`,
