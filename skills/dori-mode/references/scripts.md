@@ -35,6 +35,7 @@ Needs: bun 1.3+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`close
 | `startupWaitSeconds` | 180 | `launch`: how long after the start it waits for the agent's ready status and goal; raise it on a slow host. A value that is not a nonnegative number uses the default |
 | `sendDedupeSeconds` | 120 | `send`: how long a repeat of the same message is skipped; `0` turns that off. A value that is not a nonnegative number uses the default |
 | `sessionsDir` | `~/.omo/agent/sessions` | session-id lookup |
+| `memoryAgentsDir` | `~/.omo/memory/agents` | `close`: the per-project memory repos it reads for `MEMORY_DIRTY` |
 | `nudgeAfterMin`, `postAfterMin` | 15, 20 | `freshness` |
 | `closeAfterMin` | 5 | `watch` |
 | `heavyMinSlots`, `heavyMaxSlots`, `heavyJobMemGb`, `heavyMaxLoad` | 1, 4, 4, 80 | `heavy` (the old `heavySlots` is read as `heavyMaxSlots`) |

@@ -47,6 +47,8 @@ export type DoriConfig = SpaceSettings & {
   /** How long `send` skips a repeat of the same message; 0 turns that off. */
   readonly sendDedupeSeconds: number;
   readonly sessionsDir: string;
+  /** omo's per-project memory repos; `close` warns when a closed lane's project repo is left dirty. */
+  readonly memoryAgentsDir: string;
   readonly nudgeAfterMin: number;
   readonly postAfterMin: number;
   readonly closeAfterMin: number;
@@ -77,6 +79,7 @@ export const defaultConfig = (home = homedir()): DoriConfig => ({
   startupWaitSeconds: 180,
   sendDedupeSeconds: 120,
   sessionsDir: join(home, ".omo", "agent", "sessions"),
+  memoryAgentsDir: join(home, ".omo", "memory", "agents"),
   nudgeAfterMin: 15,
   postAfterMin: 20,
   closeAfterMin: 5,
@@ -230,6 +233,7 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     stateDir: expandHome(process.env["DORI_STATE_DIR"] ?? merged.stateDir, home),
     defaultCwd: expandHome(merged.defaultCwd, home),
     sessionsDir: expandHome(merged.sessionsDir, home),
+    memoryAgentsDir: expandHome(merged.memoryAgentsDir, home),
     leadPane: process.env["DORI_LEAD_PANE"] ?? merged.leadPane,
   };
 };
