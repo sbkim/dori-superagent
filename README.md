@@ -58,7 +58,7 @@ Both installs put a command named `dori` on your PATH, so install one per machin
 You need herdr, Bun 1.4.5 or newer, git, and the GitHub CLI `gh`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sbkim/dori-superagent/main/install.sh | bash
 ```
 
 That installs [Doriterm](https://doriterm.com) first when the machine has none (its host and herdr-core, through `get.doriterm.com`; a machine with any Doriterm host keeps it, and `DORI_NO_DORITERM=1` skips the step), then clones this repository to `~/.dori/src`, links the skill into `~/.agents/skills/dori-mode`, links `dori` onto your PATH, and copies an example config to `~/.dori/config.json`. Edit at least `leadPane` (your own herdr pane, from `herdr pane current`), `laneWorkspace` and `defaultCwd`.
@@ -72,7 +72,7 @@ The operating contract is [`skills/dori-mode/SKILL.md`](skills/dori-mode/SKILL.m
 You need Bun 1.4.5 or newer, herdr, omo, and `gh` (for PR head SHAs, checks and the merge).
 
 ```sh
-git clone https://github.com/sisyphuslabs/dori-superagent
+git clone https://github.com/sbkim/dori-superagent
 cd dori-superagent
 bun install
 bun link   # puts `dori` on your PATH

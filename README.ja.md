@@ -58,7 +58,7 @@ Slackでは、Doriをどう見せるかをセットアップ時に選びます�
 herdr、Bun 1.4.5以降、git、GitHub CLIの `gh` が必要です。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sbkim/dori-superagent/main/install.sh | bash
 ```
 
 これでこのリポジトリが `~/.dori/src` にクローンされ、スキルが `~/.agents/skills/dori-mode` にリンクされ、`dori` がPATHにリンクされ、設定例が `~/.dori/config.json` にコピーされます。少なくとも `leadPane`（`herdr pane current` で確認できる自分のherdrペイン）、`laneWorkspace`、`defaultCwd` は編集してください。
@@ -72,7 +72,7 @@ curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/i
 Bun 1.4.5以降、herdr、omo、`gh`（PRのhead SHA、チェック、マージに使います）が必要です。
 
 ```sh
-git clone https://github.com/sisyphuslabs/dori-superagent
+git clone https://github.com/sbkim/dori-superagent
 cd dori-superagent
 bun install
 bun link   # puts `dori` on your PATH

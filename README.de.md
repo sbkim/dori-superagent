@@ -58,7 +58,7 @@ Beide Installationen legen einen Befehl namens `dori` in deinen PATH, installier
 Du brauchst herdr, Bun 1.4.5 oder neuer, git und die GitHub-CLI `gh`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sisyphuslabs/dori-superagent/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sbkim/dori-superagent/main/install.sh | bash
 ```
 
 Das klont dieses Repository nach `~/.dori/src`, verlinkt den Skill nach `~/.agents/skills/dori-mode`, verlinkt `dori` in deinen PATH und kopiert eine Beispielkonfiguration nach `~/.dori/config.json`. Bearbeite mindestens `leadPane` (dein eigenes herdr-Pane, aus `herdr pane current`), `laneWorkspace` und `defaultCwd`.
@@ -72,7 +72,7 @@ Der Betriebsvertrag ist [`skills/dori-mode/SKILL.md`](skills/dori-mode/SKILL.md)
 Du brauchst Bun 1.4.5 oder neuer, herdr, omo und `gh` (für die Head-SHAs von PRs, die Checks und den Merge).
 
 ```sh
-git clone https://github.com/sisyphuslabs/dori-superagent
+git clone https://github.com/sbkim/dori-superagent
 cd dori-superagent
 bun install
 bun link   # puts `dori` on your PATH
