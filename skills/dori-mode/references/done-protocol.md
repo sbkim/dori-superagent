@@ -10,6 +10,8 @@ dori claim-done <your-lane-key> --evidence "<merge SHA, closed issue, version, l
 
 The key is in your brief's lane footer. If you leave it out, the lane registered for your pane is used.
 
+Save memory before you report done or claim: the lane can be closed right after, and a memory write cut off by the close leaves the project's memory repo dirty, which blocks memory writes in every session there. Memory goes through the memory tool only. If it refuses, do not write the file yourself or touch the memory repo with git: put the fact and the refusal in your result file and tell the Dori.
+
 ## What happens next
 
 1. The Dori gets a `LANE_DONE_CLAIMED` event, and you get a `[LEAD]` line saying when the lane closes.
