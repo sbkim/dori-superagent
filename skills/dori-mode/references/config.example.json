@@ -14,6 +14,7 @@
   "startupWaitSeconds": 180,
   "sendDedupeSeconds": 120,
   "sessionsDir": "~/.omo/agent/sessions",
+  "memoryAgentsDir": "~/.omo/memory/agents",
   "nudgeAfterMin": 15,
   "postAfterMin": 20,
   "closeAfterMin": 5,
