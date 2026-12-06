@@ -23,6 +23,9 @@ const SLACK_USER_ID = /^[UW][A-Z0-9]{2,}$/;
 export const trustedBotUsers = (slack: unknown): readonly string[] => {
   if (slack === undefined) return [];
   if (!isRecord(slack)) throw new ConfigError("invalid slack: expected an object");
+  for (const name of Object.keys(slack)) {
+    if (name !== "trustedBotUsers") throw new ConfigError(`invalid slack ${name}: unknown setting`);
+  }
   const list = slack["trustedBotUsers"];
   if (list === undefined) return [];
   if (!Array.isArray(list) || !list.every((id) => typeof id === "string" && SLACK_USER_ID.test(id)))

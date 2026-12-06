@@ -4,7 +4,7 @@ import { Discord, discordPresence } from "./messenger/discord.ts";
 import { fetchHttp, MessengerError, UnsafeMessageError } from "./messenger/http.ts";
 import { sendOnce } from "./messenger/send-dedupe.ts";
 import { Slack } from "./messenger/slack.ts";
-import { pollSlackInbound, type Inbound } from "./messenger/slack-inbound.ts";
+import { type Inbound, inboundLine, pollSlackInbound } from "./messenger/slack-inbound.ts";
 import { fileMainlineStore, pollSlackMainline, stamping, watchStartedAt } from "./messenger/slack-mainline.ts";
 import { slackPresence } from "./messenger/slack-presence.ts";
 import { fileSeenStore, pollGate, printOnce, socketMode, socketUrl, webSocketLine } from "./messenger/slack-socket.ts";
@@ -22,13 +22,6 @@ export const messengerErrors = [MessengerError, UnsafeMessageError, Transcriptio
 const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)";
 /** While the socket is open the poll is only the net under it: once per this many minutes, and once after each reopen. */
 const SOCKET_POLL_MINUTES = 15;
-
-/**
- * One inbound line; the text is cut to keep the line short, since the full message stays where it was sent. A trusted
- * bot's message ends with ` bot=<bot id>`, after the text, so every field before it keeps its place.
- */
-export const inboundLine = (i: Inbound): string =>
-  `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.bot ? ` bot=${i.bot}` : ""}`;
 
 const send: Command = async ({ key, need, opt, values, config }) => {
   const platform = key ?? die("send needs slack, telegram or discord");

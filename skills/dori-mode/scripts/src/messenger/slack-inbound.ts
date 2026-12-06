@@ -19,6 +19,7 @@ type Msg = {
   readonly user?: string;
   readonly text?: string;
   readonly bot_id?: string;
+  readonly subtype?: string;
   readonly channel?: string;
 };
 type ThreadView = { readonly root_msg?: Msg & { readonly channel?: string }; readonly unread_replies?: readonly Msg[] };
@@ -36,13 +37,38 @@ export type InboundOptions = {
 /**
  * Whether a message's author may reach the lead: someone other than the Dori itself, and not a bot unless the owner
  * listed that bot's user id as trusted. A message an app helped someone compose carries the app's id but no bot id:
- * it is its author's.
+ * it is its author's. A trusted bot's message counts only as a plain message or as a thread reply also sent to the
+ * channel (`thread_broadcast`), which the thread walks deliver: any other subtype is an event, not a request.
  */
 export const fromOthers = (
-  m: { readonly user?: string | undefined; readonly bot_id?: string | undefined },
+  m: {
+    readonly user?: string | undefined;
+    readonly bot_id?: string | undefined;
+    readonly subtype?: string | undefined;
+  },
   selfUserId: string,
   trustedBotUsers: readonly string[] = [],
-): boolean => !!m.user && m.user !== selfUserId && (!m.bot_id || trustedBotUsers.includes(m.user));
+): boolean => {
+  if (!m.user || m.user === selfUserId) return false;
+  if (!m.bot_id) return true;
+  return trustedBotUsers.includes(m.user) && (m.subtype === undefined || m.subtype === "thread_broadcast");
+};
+
+/** JSON.stringify leaves these literal, and a reader that splits lines on Unicode line breaks would see a new line. */
+const UNICODE_LINE_BREAKS = /[\u0085\u2028\u2029]/g;
+
+/**
+ * One inbound line; the text is cut to keep the line short, since the full message stays where it was sent. A trusted
+ * bot's message ends with ` bot=<bot id>`, after the closing quote of the text, so every field before it keeps its
+ * place and nothing inside the text can pass for the tag.
+ */
+export const inboundLine = (i: Inbound): string => {
+  const text = JSON.stringify((i.text ?? "").slice(0, 200)).replace(
+    UNICODE_LINE_BREAKS,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${text}${i.bot ? ` bot=${i.bot}` : ""}`;
+};
 
 /**
  * A user-token-only method (the threads view, the unread counts) answers a bot token `not_allowed_token_type` (#180).

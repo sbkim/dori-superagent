@@ -162,6 +162,7 @@ test("a slack section or trustedBotUsers entry that is no Slack user id stops th
     { trustedBotUsers: "U0CPQR4F5LK" },
     { trustedBotUsers: ["@pointropay"] },
     { trustedBotUsers: [1] },
+    { trustedBotUser: ["U0CPQR4F5LK"] },
   ]) {
     await Bun.write(path, JSON.stringify({ slack }));
     await expect(loadConfig(path, "/home/ana")).rejects.toBeInstanceOf(ConfigError);
