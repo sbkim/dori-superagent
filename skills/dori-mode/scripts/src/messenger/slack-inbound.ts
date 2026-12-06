@@ -132,7 +132,6 @@ export const pollSlackInbound = async (
         bot: m.bot_id,
         text: m.text,
       });
-      if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
     }
   }
 

@@ -102,12 +102,19 @@ test("the main-line poll delivers a trusted bot's message and skips another bot'
 
 type Reply = { ts: string; user: string; bot_id?: string; subtype?: string; text: string };
 
-const threadWith = async (replies: Reply[]) => {
+const threadWith = async (replies: Reply[], unread: Reply[] = []) => {
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
     const method = req.url.split("/").pop() ?? "";
     const body = (value: object): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(value) });
     if (method === "chat.postMessage") return body({ ok: true, channel: "C1", ts: "1000.000100" });
     if (method === "conversations.replies") return body({ ok: true, messages: replies });
+    if (method === "subscriptions.thread.getView") {
+      const unreadReplies = unread.map((r) => ({ ...r, thread_ts: "1000.000100" }));
+      return body({
+        ok: true,
+        threads: [{ root_msg: { channel: "C1", ts: "1000.000100" }, unread_replies: unreadReplies }],
+      });
+    }
     return body({ ok: true, threads: [], channels: [], ims: [], mpims: [] });
   };
   const ledger = new ThreadLedger(join(state.dir, "ledger.json"));
@@ -133,6 +140,35 @@ test("a trusted bot's reply is delivered by the own-thread walk as a plain messa
   ]);
   const got = await pollSlackInbound(slack, ledger, { selfUserId: SELF, trustedBotUsers: trusted });
   expect(got.map((i) => i.ts)).toEqual(["2001.000100", "2002.000100"]);
+});
+
+test("the threads view delivers a trusted bot's plain reply tagged and skips another bot's and a trusted bot's event", async () => {
+  const { slack, ledger } = await threadWith(
+    [],
+    [
+      { ts: "2002.000100", user: TRUSTED, bot_id: "B1", text: "plain" },
+      { ts: "2003.000100", user: TRUSTED, bot_id: "B1", subtype: "bot_message", text: "event" },
+      { ts: "2004.000100", user: STRANGER, bot_id: "B2", text: "spam" },
+    ],
+  );
+  const got = await pollSlackInbound(slack, ledger, { selfUserId: SELF, trustedBotUsers: trusted });
+  expect(got.map((i) => [i.source, i.ts, i.bot])).toEqual([["threads-view", "2002.000100", "B1"]]);
+});
+
+test("a trusted bot's reply in the threads view does not move the thread past an owner reply the walk has yet to read", async () => {
+  const { slack, ledger } = await threadWith(
+    [
+      { ts: "2001.000100", user: OTHER, text: "owner" },
+      { ts: "2002.000100", user: TRUSTED, bot_id: "B1", text: "bot" },
+    ],
+    [{ ts: "2002.000100", user: TRUSTED, bot_id: "B1", text: "bot" }],
+  );
+  const got = await pollSlackInbound(slack, ledger, { selfUserId: SELF, trustedBotUsers: trusted });
+  expect(got.map((i) => [i.source, i.ts]).sort()).toEqual([
+    ["own-thread", "2001.000100"],
+    ["threads-view", "2002.000100"],
+  ]);
+  expect((await ledger.list()).map((t) => t.seenTs)).toEqual(["2002.000100"]);
 });
 
 test("without a trusted list the own-thread walk skips every bot", async () => {
