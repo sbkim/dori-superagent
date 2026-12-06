@@ -8,6 +8,8 @@ export type Inbound = {
   readonly ts: string;
   readonly threadTs?: string | undefined;
   readonly user?: string | undefined;
+  /** The bot id of a message a trusted bot wrote; absent on a person's message. */
+  readonly bot?: string | undefined;
   readonly text?: string | undefined;
 };
 
@@ -17,6 +19,7 @@ type Msg = {
   readonly user?: string;
   readonly text?: string;
   readonly bot_id?: string;
+  readonly subtype?: string;
   readonly channel?: string;
 };
 type ThreadView = { readonly root_msg?: Msg & { readonly channel?: string }; readonly unread_replies?: readonly Msg[] };
@@ -24,9 +27,47 @@ type Counted = { readonly id: string; readonly has_unreads?: boolean; readonly m
 
 export type InboundOptions = {
   readonly selfUserId: string;
+  /** Slack user ids of bots whose messages count as the owner's instructions; any other bot's are skipped. */
+  readonly trustedBotUsers?: readonly string[];
   readonly threadsViewLimit?: number;
   /** Told when a call is skipped because this token cannot make it; the caller decides how often to repeat it. */
   readonly warn?: (message: string) => void;
+};
+
+/**
+ * Whether a message's author may reach the lead: someone other than the Dori itself, and not a bot unless the owner
+ * listed that bot's user id as trusted. A message an app helped someone compose carries the app's id but no bot id:
+ * it is its author's. A trusted bot's message counts only as a plain message or as a thread reply also sent to the
+ * channel (`thread_broadcast`), which the thread walks deliver: any other subtype is an event, not a request.
+ */
+export const fromOthers = (
+  m: {
+    readonly user?: string | undefined;
+    readonly bot_id?: string | undefined;
+    readonly subtype?: string | undefined;
+  },
+  selfUserId: string,
+  trustedBotUsers: readonly string[] = [],
+): boolean => {
+  if (!m.user || m.user === selfUserId) return false;
+  if (!m.bot_id) return true;
+  return trustedBotUsers.includes(m.user) && (m.subtype === undefined || m.subtype === "thread_broadcast");
+};
+
+/** JSON.stringify leaves these literal, and a reader that splits lines on Unicode line breaks would see a new line. */
+const UNICODE_LINE_BREAKS = /[\u0085\u2028\u2029]/g;
+
+/**
+ * One inbound line; the text is cut to keep the line short, since the full message stays where it was sent. A trusted
+ * bot's message ends with ` bot=<bot id>`, after the closing quote of the text, so every field before it keeps its
+ * place and nothing inside the text can pass for the tag.
+ */
+export const inboundLine = (i: Inbound): string => {
+  const text = JSON.stringify((i.text ?? "").slice(0, 200)).replace(
+    UNICODE_LINE_BREAKS,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${text}${i.bot ? ` bot=${i.bot}` : ""}`;
 };
 
 /**
@@ -65,7 +106,7 @@ export const pollSlackInbound = async (
     seen.add(k);
     out.push(i);
   };
-  const fromOthers = (m: Msg) => m.user !== undefined && m.user !== opts.selfUserId && !m.bot_id;
+  const authored = (m: Msg) => fromOthers(m, opts.selfUserId, opts.trustedBotUsers);
 
   const limit = opts.threadsViewLimit ?? 20;
   const view = (await userTokenOnly(
@@ -81,9 +122,16 @@ export const pollSlackInbound = async (
     const channel = t.root_msg?.channel;
     if (!channel) continue;
     for (const m of t.unread_replies ?? []) {
-      if (!m.ts || !fromOthers(m)) continue;
-      add({ source: "threads-view", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
-      if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
+      if (!m.ts || !authored(m)) continue;
+      add({
+        source: "threads-view",
+        channel,
+        ts: m.ts,
+        threadTs: m.thread_ts,
+        user: m.user,
+        bot: m.bot_id,
+        text: m.text,
+      });
     }
   }
 
@@ -99,8 +147,16 @@ export const pollSlackInbound = async (
     for (const m of r.messages ?? []) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
-      if (fromOthers(m))
-        add({ source: "own-thread", channel: t.channel, ts: m.ts, threadTs: t.rootTs, user: m.user, text: m.text });
+      if (authored(m))
+        add({
+          source: "own-thread",
+          channel: t.channel,
+          ts: m.ts,
+          threadTs: t.rootTs,
+          user: m.user,
+          bot: m.bot_id,
+          text: m.text,
+        });
     }
     if (newest !== t.seenTs) await ledger.markSeen(t.channel, t.rootTs, newest);
   }

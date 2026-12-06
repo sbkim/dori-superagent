@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { MessengerError } from "./http.ts";
-import type { Inbound, InboundOptions } from "./slack-inbound.ts";
+import { fromOthers, type Inbound, type InboundOptions } from "./slack-inbound.ts";
 import type { Slack } from "./slack.ts";
 import { tsAfter } from "./thread-ledger.ts";
 
@@ -162,18 +162,24 @@ export const pollSlackMainline = async (
       if (from === undefined) continue;
       for (const m of messages) {
         // Joins, renames and the other events of a conversation carry a subtype, as a thread broadcast does, which
-        // the own-thread walk already brings as the reply it is. A message an app helped someone compose carries
-        // that app's id but no bot id: it is its author's.
+        // the own-thread walk already brings as the reply it is. A bot's message is skipped unless its user id is
+        // a trusted one.
         if (
           !m.ts ||
           m.subtype !== undefined ||
           !tsAfter(m.ts, from) ||
-          !m.user ||
-          m.user === opts.selfUserId ||
-          m.bot_id
+          !fromOthers(m, opts.selfUserId, opts.trustedBotUsers)
         )
           continue;
-        emit({ source: "main-line", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
+        emit({
+          source: "main-line",
+          channel,
+          ts: m.ts,
+          threadTs: m.thread_ts,
+          user: m.user,
+          bot: m.bot_id,
+          text: m.text,
+        });
       }
     } catch (e) {
       // A channel the bot was just removed from refuses its read; that one is told of, the others are still read.

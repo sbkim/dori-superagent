@@ -148,6 +148,27 @@ test("a hcSpaces entry that names no absolute folder or no id-shaped space stops
   }
 });
 
+test("slack.trustedBotUsers lists the bot user ids to trust, and is empty when unset", async () => {
+  const path = join(state.dir, "config.json");
+  expect((await loadConfig("/nonexistent/config.json", "/home/ana")).slack.trustedBotUsers).toEqual([]);
+  await Bun.write(path, JSON.stringify({ slack: { trustedBotUsers: ["U0CPQR4F5LK"] } }));
+  expect((await loadConfig(path, "/home/ana")).slack.trustedBotUsers).toEqual(["U0CPQR4F5LK"]);
+});
+
+test("a slack section or trustedBotUsers entry that is no Slack user id stops the load, since the list decides who may instruct the Dori", async () => {
+  const path = join(state.dir, "config.json");
+  for (const slack of [
+    "U0CPQR4F5LK",
+    { trustedBotUsers: "U0CPQR4F5LK" },
+    { trustedBotUsers: ["@pointropay"] },
+    { trustedBotUsers: [1] },
+    { trustedBotUser: ["U0CPQR4F5LK"] },
+  ]) {
+    await Bun.write(path, JSON.stringify({ slack }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toBeInstanceOf(ConfigError);
+  }
+});
+
 test("hook templates fill each argument separately, so text with spaces or quotes stays one argument", () => {
   const argv = fill(["notify", "--thread", "{thread}", "--text", "{text}"], {
     thread: "chat:1/2",
