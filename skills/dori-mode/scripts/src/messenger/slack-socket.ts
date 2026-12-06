@@ -7,7 +7,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import type { Inbound } from "./slack-inbound.ts";
+import { fromOthers, type Inbound } from "./slack-inbound.ts";
 import type { Slack } from "./slack.ts";
 
 export type SocketLine = { send(frame: string): void; close(): void };
@@ -44,14 +44,26 @@ type MessageEvent = {
 type Envelope = { type?: string; envelope_id?: string; reason?: string; payload?: { event?: MessageEvent } };
 
 /**
- * The line a pushed message makes, by the poll's rules: the Dori's own messages, bot messages and every subtype (an
- * edit, a join, a thread broadcast) make none. A message an app helped someone compose carries no bot id: it is its
- * author's. A thread reply keeps its thread.
+ * The line a pushed message makes, by the poll's rules: the Dori's own messages, the messages of any bot but a trusted
+ * one and every subtype (an edit, a join, a thread broadcast) make none. A message an app helped someone compose
+ * carries no bot id: it is its author's. A thread reply keeps its thread.
  */
-export const socketInbound = (e: MessageEvent | undefined, selfUserId: string): Inbound | undefined => {
-  if (e?.type !== "message" || e.subtype !== undefined || e.bot_id) return undefined;
-  if (!e.channel || !e.ts || !e.user || e.user === selfUserId) return undefined;
-  return { source: "socket", channel: e.channel, ts: e.ts, threadTs: e.thread_ts, user: e.user, text: e.text };
+export const socketInbound = (
+  e: MessageEvent | undefined,
+  selfUserId: string,
+  trustedBotUsers: readonly string[] = [],
+): Inbound | undefined => {
+  if (e?.type !== "message" || e.subtype !== undefined) return undefined;
+  if (!e.channel || !e.ts || !fromOthers(e, selfUserId, trustedBotUsers)) return undefined;
+  return {
+    source: "socket",
+    channel: e.channel,
+    ts: e.ts,
+    threadTs: e.thread_ts,
+    user: e.user,
+    bot: e.bot_id,
+    text: e.text,
+  };
 };
 
 /** First wait before a reconnect, doubled after each socket that never said hello, up to the max. */
@@ -63,6 +75,8 @@ export type SocketModeOptions = {
   readonly open: OpenSocket;
   readonly sleep: (ms: number) => Promise<void>;
   readonly selfUserId: string;
+  /** Slack user ids of the bots whose messages are delivered like a person's. */
+  readonly trustedBotUsers?: readonly string[];
   readonly emit: (inbound: Inbound) => void;
   /** Told when the push stops for a reason Slack did not announce; the caller decides how often to repeat it. */
   readonly warn: (message: string) => void;
@@ -119,7 +133,7 @@ export const socketMode = (opts: SocketModeOptions) => {
           }
           if (envelope.envelope_id === undefined) return;
           if (envelope.type === "events_api") {
-            const inbound = socketInbound(envelope.payload?.event, opts.selfUserId);
+            const inbound = socketInbound(envelope.payload?.event, opts.selfUserId, opts.trustedBotUsers);
             if (inbound) opts.emit(inbound);
           }
           line.send(JSON.stringify({ envelope_id: envelope.envelope_id }));

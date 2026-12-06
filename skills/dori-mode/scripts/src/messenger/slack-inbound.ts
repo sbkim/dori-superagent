@@ -8,6 +8,8 @@ export type Inbound = {
   readonly ts: string;
   readonly threadTs?: string | undefined;
   readonly user?: string | undefined;
+  /** The bot id of a message a trusted bot wrote; absent on a person's message. */
+  readonly bot?: string | undefined;
   readonly text?: string | undefined;
 };
 
@@ -24,10 +26,23 @@ type Counted = { readonly id: string; readonly has_unreads?: boolean; readonly m
 
 export type InboundOptions = {
   readonly selfUserId: string;
+  /** Slack user ids of bots whose messages count as the owner's instructions; any other bot's are skipped. */
+  readonly trustedBotUsers?: readonly string[];
   readonly threadsViewLimit?: number;
   /** Told when a call is skipped because this token cannot make it; the caller decides how often to repeat it. */
   readonly warn?: (message: string) => void;
 };
+
+/**
+ * Whether a message's author may reach the lead: someone other than the Dori itself, and not a bot unless the owner
+ * listed that bot's user id as trusted. A message an app helped someone compose carries the app's id but no bot id:
+ * it is its author's.
+ */
+export const fromOthers = (
+  m: { readonly user?: string | undefined; readonly bot_id?: string | undefined },
+  selfUserId: string,
+  trustedBotUsers: readonly string[] = [],
+): boolean => !!m.user && m.user !== selfUserId && (!m.bot_id || trustedBotUsers.includes(m.user));
 
 /**
  * A user-token-only method (the threads view, the unread counts) answers a bot token `not_allowed_token_type` (#180).
@@ -65,7 +80,7 @@ export const pollSlackInbound = async (
     seen.add(k);
     out.push(i);
   };
-  const fromOthers = (m: Msg) => m.user !== undefined && m.user !== opts.selfUserId && !m.bot_id;
+  const authored = (m: Msg) => fromOthers(m, opts.selfUserId, opts.trustedBotUsers);
 
   const limit = opts.threadsViewLimit ?? 20;
   const view = (await userTokenOnly(
@@ -81,8 +96,16 @@ export const pollSlackInbound = async (
     const channel = t.root_msg?.channel;
     if (!channel) continue;
     for (const m of t.unread_replies ?? []) {
-      if (!m.ts || !fromOthers(m)) continue;
-      add({ source: "threads-view", channel, ts: m.ts, threadTs: m.thread_ts, user: m.user, text: m.text });
+      if (!m.ts || !authored(m)) continue;
+      add({
+        source: "threads-view",
+        channel,
+        ts: m.ts,
+        threadTs: m.thread_ts,
+        user: m.user,
+        bot: m.bot_id,
+        text: m.text,
+      });
       if (m.thread_ts) await ledger.markSeen(channel, m.thread_ts, m.ts);
     }
   }
@@ -99,8 +122,16 @@ export const pollSlackInbound = async (
     for (const m of r.messages ?? []) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
       if (tsAfter(m.ts, newest)) newest = m.ts;
-      if (fromOthers(m))
-        add({ source: "own-thread", channel: t.channel, ts: m.ts, threadTs: t.rootTs, user: m.user, text: m.text });
+      if (authored(m))
+        add({
+          source: "own-thread",
+          channel: t.channel,
+          ts: m.ts,
+          threadTs: t.rootTs,
+          user: m.user,
+          bot: m.bot_id,
+          text: m.text,
+        });
     }
     if (newest !== t.seenTs) await ledger.markSeen(t.channel, t.rootTs, newest);
   }

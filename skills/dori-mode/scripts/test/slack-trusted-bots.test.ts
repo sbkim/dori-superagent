@@ -1,0 +1,134 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { join } from "node:path";
+
+import { inboundLine } from "../src/cli-messenger.ts";
+import type { Http, HttpRequest, HttpResponse } from "../src/messenger/http.ts";
+import { type Inbound, pollSlackInbound } from "../src/messenger/slack-inbound.ts";
+import { type SocketEvents, socketInbound, socketMode } from "../src/messenger/slack-socket.ts";
+import { Slack } from "../src/messenger/slack.ts";
+import { ThreadLedger } from "../src/messenger/thread-ledger.ts";
+import { fakeClock, withState } from "./fakes.ts";
+import { memoryStore, msg, OTHER, poll, SELF } from "./slack-mainline-fake.ts";
+
+// Which bots' messages reach the lead: only the ones whose user id the owner listed, by every path that delivers them.
+const TRUSTED = "U_TRUSTED_BOT";
+const STRANGER = "U_OTHER_BOT";
+const trusted = [TRUSTED];
+
+let state: ReturnType<typeof withState>;
+beforeEach(() => {
+  state = withState();
+});
+afterEach(() => state.done());
+
+const pushed = (fields: Record<string, unknown>) => ({ type: "message", channel: "C1", ts: "5.1", ...fields });
+
+test("a pushed message from a trusted bot is delivered with its bot id; any other bot, the Dori itself and subtypes are not", () => {
+  const bot = { user: TRUSTED, bot_id: "B1", text: "deploy ok" };
+  expect(socketInbound(pushed(bot), SELF, trusted)).toEqual({
+    source: "socket",
+    channel: "C1",
+    ts: "5.1",
+    user: TRUSTED,
+    bot: "B1",
+    text: "deploy ok",
+  });
+  expect(socketInbound(pushed({ ...bot, user: STRANGER }), SELF, trusted)).toBeUndefined();
+  expect(socketInbound(pushed(bot), SELF)).toBeUndefined();
+  expect(socketInbound(pushed(bot), SELF, [])).toBeUndefined();
+  expect(socketInbound(pushed({ ...bot, user: SELF }), SELF, [SELF])).toBeUndefined();
+  expect(socketInbound(pushed({ ...bot, subtype: "bot_message" }), SELF, trusted)).toBeUndefined();
+  // A webhook-style bot message names no user, so there is nobody to trust.
+  expect(socketInbound(pushed({ bot_id: "B1", text: "x" }), SELF, trusted)).toBeUndefined();
+  expect(socketInbound(pushed({ user: OTHER }), SELF, trusted)?.bot).toBeUndefined();
+});
+
+test("Socket Mode hands the trusted list to each push: the trusted bot's line is emitted, the stranger's is only acked", async () => {
+  const emitted: Inbound[] = [];
+  const acked: string[] = [];
+  let resolveOpen: (on: SocketEvents) => void = () => {};
+  const opened = new Promise<SocketEvents>((resolve) => {
+    resolveOpen = resolve;
+  });
+  const mode = socketMode({
+    url: async () => "wss://slack.test/1",
+    open: (_url, on) => {
+      resolveOpen(on);
+      return { send: (frame) => acked.push(JSON.parse(frame).envelope_id), close: () => {} };
+    },
+    sleep: async () => {},
+    selfUserId: SELF,
+    trustedBotUsers: trusted,
+    emit: (i) => emitted.push(i),
+    warn: () => {},
+  });
+  const running = mode.run();
+  const on = await opened;
+  const envelope = (id: string, user: string) =>
+    JSON.stringify({ type: "events_api", envelope_id: id, payload: { event: pushed({ user, bot_id: "B1", ts: id }) } });
+  on.message(envelope("1.1", TRUSTED));
+  on.message(envelope("1.2", STRANGER));
+  expect(emitted.map((i) => [i.ts, i.user, i.bot])).toEqual([["1.1", TRUSTED, "B1"]]);
+  expect(acked).toEqual(["1.1", "1.2"]);
+  mode.stop();
+  on.closed();
+  await running;
+});
+
+test("the main-line poll delivers a trusted bot's message and skips another bot's, the Dori's own and a subtype", async () => {
+  const w = {
+    conversations: [{ id: "D1", im: true }],
+    history: {
+      D1: [
+        msg("101.000000", { user: TRUSTED, bot_id: "B1", text: "from the trusted bot" }),
+        msg("102.000000", { user: STRANGER, bot_id: "B2" }),
+        msg("103.000000", { user: SELF, bot_id: "B3" }),
+        msg("104.000000", { user: TRUSTED, bot_id: "B1", subtype: "bot_message" }),
+        msg("105.000000", { user: OTHER }),
+      ],
+    },
+  };
+  const delivered = await poll(w, memoryStore({ D1: "100.000000" }), undefined, {
+    trustedBotUsers: [TRUSTED, SELF],
+  });
+  expect(delivered.lines.map((i) => [i.ts, i.user, i.bot])).toEqual([
+    ["101.000000", TRUSTED, "B1"],
+    ["105.000000", OTHER, undefined],
+  ]);
+  const unlisted = await poll(w, memoryStore({ D1: "100.000000" }));
+  expect(unlisted.lines.map((i) => i.ts)).toEqual(["105.000000"]);
+});
+
+const threadWith = async (replies: { ts: string; user: string; bot_id?: string; text: string }[]) => {
+  const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
+    const method = req.url.split("/").pop() ?? "";
+    const body = (value: object): HttpResponse => ({ status: 200, headers: {}, body: JSON.stringify(value) });
+    if (method === "chat.postMessage") return body({ ok: true, channel: "C1", ts: "1000.000100" });
+    if (method === "conversations.replies") return body({ ok: true, messages: replies });
+    return body({ ok: true, threads: [], channels: [], ims: [], mpims: [] });
+  };
+  const ledger = new ThreadLedger(join(state.dir, "ledger.json"));
+  const slack = new Slack(http, fakeClock(0), { token: "t" }, "https://slack.test/api", ledger);
+  await slack.post("C1", "deploying");
+  return { slack, ledger };
+};
+
+test("a trusted bot's reply in a thread the Dori started is delivered by the own-thread walk, another bot's is not", async () => {
+  const { slack, ledger } = await threadWith([
+    { ts: "2000.000100", user: TRUSTED, bot_id: "B1", text: "approved" },
+    { ts: "2001.000100", user: STRANGER, bot_id: "B2", text: "spam" },
+  ]);
+  const got = await pollSlackInbound(slack, ledger, { selfUserId: SELF, trustedBotUsers: trusted });
+  expect(got.map((i) => [i.source, i.ts, i.user, i.bot])).toEqual([["own-thread", "2000.000100", TRUSTED, "B1"]]);
+});
+
+test("without a trusted list the own-thread walk skips every bot", async () => {
+  const { slack, ledger } = await threadWith([{ ts: "2000.000100", user: TRUSTED, bot_id: "B1", text: "approved" }]);
+  expect(await pollSlackInbound(slack, ledger, { selfUserId: SELF })).toEqual([]);
+});
+
+test("the INBOUND line keeps its fields in place and a bot's line only gains a trailing bot= tag", () => {
+  const line = { source: "main-line", channel: "C1", ts: "9.1", user: TRUSTED, text: "hi" } as const;
+  expect(inboundLine(line)).toBe('INBOUND main-line C1 - 9.1 U_TRUSTED_BOT "hi"');
+  expect(inboundLine({ ...line, bot: "B1" })).toBe('INBOUND main-line C1 - 9.1 U_TRUSTED_BOT "hi" bot=B1');
+});

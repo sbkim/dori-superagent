@@ -23,9 +23,12 @@ const NO_SLACK_TOKEN = "DORI_SLACK_TOKEN is not set (nor DORI_SLACK_TOKEN_FILE)"
 /** While the socket is open the poll is only the net under it: once per this many minutes, and once after each reopen. */
 const SOCKET_POLL_MINUTES = 15;
 
-/** One inbound line; the text is cut to keep the line short, since the full message stays where it was sent. */
-const inboundLine = (i: Inbound): string =>
-  `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}`;
+/**
+ * One inbound line; the text is cut to keep the line short, since the full message stays where it was sent. A trusted
+ * bot's message ends with ` bot=<bot id>`, after the text, so every field before it keeps its place.
+ */
+export const inboundLine = (i: Inbound): string =>
+  `INBOUND ${i.source} ${i.channel} ${i.threadTs ?? "-"} ${i.ts || "-"} ${i.user ?? "-"} ${JSON.stringify((i.text ?? "").slice(0, 200))}${i.bot ? ` bot=${i.bot}` : ""}`;
 
 const send: Command = async ({ key, need, opt, values, config }) => {
   const platform = key ?? die("send needs slack, telegram or discord");
@@ -180,6 +183,7 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   const slack = new Slack(fetchHttp, realClock, auth, undefined, ledger);
   const who = await slack.call("auth.test", {});
   const selfUserId = String(who["user_id"] ?? die("auth.test returned no user_id"));
+  const { trustedBotUsers } = config.slack;
   const told = new Set<string>();
   const warn = (message: string) => {
     if (!told.has(message)) console.log(`WARN ${message}`.slice(0, 300));
@@ -201,8 +205,9 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
       : printOnce(fileSeenStore(`${config.stateDir}/slack-seen.json`, warn), (i) => console.log(inboundLine(i)));
   const poll = async () => {
     // Printed as each line arrives, before its ts is saved: a crash replays at worst what was not printed.
-    if (mainline !== undefined) await pollSlackMainline(slack, mainline, { selfUserId, warn, sinceMs }, print);
-    for (const i of await pollSlackInbound(slack, ledger, { selfUserId, warn })) print(i);
+    if (mainline !== undefined)
+      await pollSlackMainline(slack, mainline, { selfUserId, trustedBotUsers, warn, sinceMs }, print);
+    for (const i of await pollSlackInbound(slack, ledger, { selfUserId, trustedBotUsers, warn })) print(i);
   };
   if (appToken === undefined) {
     console.log("INBOUND_READY slack");
@@ -213,6 +218,7 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
     open: webSocketLine,
     sleep: (ms) => Bun.sleep(ms),
     selfUserId,
+    trustedBotUsers,
     emit: print,
     warn,
     note: (message) => console.log(message),

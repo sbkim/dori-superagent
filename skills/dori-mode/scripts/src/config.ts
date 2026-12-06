@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import type { RuntimeKind, TerminalKind } from "../../../../src/runtime/types.ts";
-import { ConfigError, duration, expandHome, isRecord } from "./config-values.ts";
+import { ConfigError, duration, expandHome, isRecord, trustedBotUsers } from "./config-values.ts";
 import { type SpaceSettings, spaceSettings } from "./lane-placement.ts";
 import type { SupervisionOptions } from "./supervision-observe.ts";
 import type { CommitIdentity } from "./verify-pr-check.ts";
@@ -63,6 +63,8 @@ export type DoriConfig = SpaceSettings & {
   /** Expected Git author and committer per lowercase `owner/repo`, for `verify-pr` and the lane footer. */
   readonly repoIdentities: Readonly<Record<string, CommitIdentity>>;
   readonly supervision: SupervisionOptions;
+  /** Slack user ids of the bots whose messages `dori inbound slack` delivers as the owner's instructions. */
+  readonly slack: { readonly trustedBotUsers: readonly string[] };
 };
 
 export const defaultConfig = (home = homedir()): DoriConfig => ({
@@ -91,6 +93,7 @@ export const defaultConfig = (home = homedir()): DoriConfig => ({
   guard: { loadAlert: 150, loadOk: 80, memFreeMinPct: 20, diskFreeMinGb: 50, panesMax: 20 },
   hooks: {},
   repoIdentities: {},
+  slack: { trustedBotUsers: [] },
   supervision: {
     hungAfterMinutes: 20,
     staleAfterMinutes: 20,
@@ -195,6 +198,7 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     guard: { ...base.guard, ...raw.guard },
     hooks: { ...base.hooks, ...raw.hooks },
     repoIdentities: repoIdentities(raw.repoIdentities),
+    slack: { trustedBotUsers: trustedBotUsers(raw.slack) },
     // Only a string is a marker: null or false would quietly turn the goal check off, and an object would never show.
     goalMarker: typeof raw.goalMarker === "string" ? raw.goalMarker : base.goalMarker,
     // A string or null must not end every launch at the first check, or quietly turn the duplicate guard off.
