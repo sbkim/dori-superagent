@@ -6,7 +6,7 @@ import { checkPausedLane } from "./pause.ts";
 import { runtimesOf } from "./run.ts";
 import { closedMeanwhile, readScreen, sendVerified } from "./sessions.ts";
 import { type Lane, sessionOf, statusOf } from "./registry.ts";
-import { type Progress, ReportError, reportLine, Reports } from "./reports.ts";
+import { type Progress, ReportError, reportBody, reportLine, Reports } from "./reports.ts";
 import { Supervision, type SupervisionResult } from "./supervision.ts";
 
 export const lastReportLine = (screen: string, key: string): string | null => {
@@ -27,7 +27,6 @@ export const scrubForThread = (line: string, home: string): string =>
     .join("~")
     .replace(/\/(Users|home|Volumes|private)\/\S+/g, "(local path)")
     .replace(/\bw\w+:p\w+\b/g, "(pane)")
-    .replace(/`/g, "'")
     .trim();
 
 // A report is a line that starts with [REPORT], or the last quoted element of an argv row, the shape lanes are told
@@ -236,7 +235,8 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
         await deps.registry.write({ ...current, lastFreshnessNote: note });
         return;
       }
-      const text = `Progress (from the lane's last report): ${scrubForThread(report ?? "", home)}`;
+      const body = scrubForThread(progress?.lastReport ? reportBody(progress.lastReport) : (report ?? ""), home);
+      const text = `Progress (from the lane's last report):${body.includes("\n") ? "\n" : " "}${body}`;
       await deps.run(fill(hook, { thread: lane.thread, text, key: lane.key }));
       await deps.registry.write({
         ...current,

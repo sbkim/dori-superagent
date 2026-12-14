@@ -197,3 +197,20 @@ test("structured lanes never fall back to unrelated pane report text", async () 
   expect((await freshnessTick(deps, "/home/test")).map((act) => act.kind)).toEqual(["no-report"]);
   expect(world.calls.some((call) => call[0] === "notify")).toBe(false);
 });
+
+test("a multi-line report reaches the thread with its line breaks and code fence intact", async () => {
+  // Given a journal report with a heading, a bullet and a fenced table, written with CRLF line ends.
+  const world = newWorld();
+  world.screen = "Working (2m)\n❯ ";
+  const deps = depsFor(world, fakeClock(T0 + 21 * MIN), state.dir, {
+    hooks: { threadReply: ["notify", "{thread}", "{text}"] },
+  });
+  await deps.registry.write({ ...lane, lastNudgeAt: T0 + 20 * MIN });
+  const body = "*Current Status*\r\n• Upgrade: APPLIED\r\n```\nCheck    Limit  Verdict\nOutage   40 s   FAIL\n```";
+  reports.report(lane.key, "milestone", body, T0);
+  // When freshness posts it.
+  expect((await freshnessTick(deps, "/home/test")).map((act) => act.kind)).toEqual(["posted"]);
+  // Then the post starts the report on its own line and keeps every line break and the backtick fence.
+  const posted = world.calls.find((call) => call[0] === "notify")?.[2];
+  expect(posted).toBe(`Progress (from the lane's last report):\n${body.replaceAll("\r\n", "\n")}`);
+});

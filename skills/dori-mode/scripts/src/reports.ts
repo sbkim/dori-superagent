@@ -69,6 +69,15 @@ export const reportLine = (report: Report): string =>
     // biome-ignore lint/suspicious/noControlCharactersInRegex: the pattern deliberately matches control characters to reject or strip them
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")}`;
 
+// A Slack or chat thread renders line breaks and code fences, so the posted body keeps newlines and tabs (CRLF becomes
+// LF) and drops only escape sequences and other control characters; reportLine stays one line for terminals.
+export const reportBody = (report: Report): string =>
+  Bun.stripANSI(report.text)
+    .replace(/\r\n?/g, "\n")
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the pattern deliberately matches control characters to strip them
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
+    .trim();
+
 export const parseEvent = (line: string, key: string): LaneEvent => {
   const value: unknown = JSON.parse(line);
   if (
