@@ -6,7 +6,7 @@ import { checkPausedLane } from "./pause.ts";
 import { runtimesOf } from "./run.ts";
 import { closedMeanwhile, readScreen, sendVerified } from "./sessions.ts";
 import { type Lane, sessionOf, statusOf } from "./registry.ts";
-import { type Progress, ReportError, reportBody, reportLine, Reports } from "./reports.ts";
+import { type Progress, ReportError, reportBody, reportLine, Reports, threadPost } from "./reports.ts";
 import { Supervision, type SupervisionResult } from "./supervision.ts";
 
 export const lastReportLine = (screen: string, key: string): string | null => {
@@ -236,7 +236,7 @@ export const freshnessTick = async (deps: FlowDeps, home: string): Promise<Sweep
         return;
       }
       const body = scrubForThread(progress?.lastReport ? reportBody(progress.lastReport) : (report ?? ""), home);
-      const text = `Progress (from the lane's last report):${body.includes("\n") ? "\n" : " "}${body}`;
+      const text = threadPost(progress?.lastReport?.kind, body);
       await deps.run(fill(hook, { thread: lane.thread, text, key: lane.key }));
       await deps.registry.write({
         ...current,
