@@ -78,6 +78,18 @@ export const reportBody = (report: Report): string =>
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
     .trim();
 
+// The thread post leads with what the report means for the reader, then the lane's own text on the next line.
+const THREAD_HEADINGS: Record<ReportKind, string> = {
+  milestone: "*Progress update*",
+  question: "*Question for you*",
+  blocker: "*Blocked*",
+  halted: "*Stopped*",
+  done: "*Finished*",
+};
+
+export const threadPost = (kind: ReportKind | undefined, body: string): string =>
+  `${THREAD_HEADINGS[kind ?? "milestone"]}\n${body}`;
+
 export const parseEvent = (line: string, key: string): LaneEvent => {
   const value: unknown = JSON.parse(line);
   if (

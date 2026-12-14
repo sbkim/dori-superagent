@@ -212,5 +212,20 @@ test("a multi-line report reaches the thread with its line breaks and code fence
   expect((await freshnessTick(deps, "/home/test")).map((act) => act.kind)).toEqual(["posted"]);
   // Then the post starts the report on its own line and keeps every line break and the backtick fence.
   const posted = world.calls.find((call) => call[0] === "notify")?.[2];
-  expect(posted).toBe(`Progress (from the lane's last report):\n${body.replaceAll("\r\n", "\n")}`);
+  expect(posted).toBe(`*Progress update*\n${body.replaceAll("\r\n", "\n")}`);
+});
+
+test("a question report is posted under a heading that tells the reader to act", async () => {
+  // Given a lane whose last report is a question.
+  const world = newWorld();
+  world.screen = "Working (2m)\n❯ ";
+  const deps = depsFor(world, fakeClock(T0 + 21 * MIN), state.dir, {
+    hooks: { threadReply: ["notify", "{thread}", "{text}"] },
+  });
+  await deps.registry.write({ ...lane, lastNudgeAt: T0 + 20 * MIN });
+  reports.report(lane.key, "question", "Which inventory path should I use?", T0);
+  // When freshness posts it; then the heading names a question, not progress.
+  expect((await freshnessTick(deps, "/home/test")).map((act) => act.kind)).toEqual(["posted"]);
+  const posted = world.calls.find((call) => call[0] === "notify")?.[2];
+  expect(posted).toBe("*Question for you*\nWhich inventory path should I use?");
 });
