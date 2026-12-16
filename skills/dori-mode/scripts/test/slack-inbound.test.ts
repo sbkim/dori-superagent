@@ -169,7 +169,7 @@ test("unread replies from the threads view and DMs with unreads are surfaced, ea
   ]);
 });
 
-test("a reply whose line never got out is read again: the thread's cursor moves only after its lines are emitted", async () => {
+test("a reply whose line never got out is read again, even after the Dori posts in that thread", async () => {
   const { w, slack, ledger } = setup("emit-first");
   const root = await slack.post("C5", "starting");
   w.replies[`C5:${root.ts}`]?.push(
@@ -178,17 +178,24 @@ test("a reply whose line never got out is read again: the thread's cursor moves 
   );
   const cursor = async () => (await ledger.list()).map((t) => t.seenTs);
   const before = await cursor();
+  // The first line prints, the second does not: the cursor must not move past either.
   const crash = new Error("the printer died");
+  let lines = 0;
   const dying = pollSlackInbound(slack, ledger, identity, () => {
-    throw crash;
+    if (++lines === 2) throw crash;
   });
   await expect(dying).rejects.toBe(crash);
   expect(await cursor()).toEqual(before);
 
+  // The Dori answers in that thread, later than both replies, before any poll reads them again.
+  w.nextTs = 3000;
+  await slack.post("C5", "on it", root.ts);
+
   const printed: string[] = [];
-  await pollSlackInbound(slack, ledger, identity, (i) => printed.push(i.ts));
+  const restarted = new ThreadLedger(join(state.dir, "emit-first.json"));
+  await pollSlackInbound(slack, restarted, identity, (i) => printed.push(i.ts));
   expect(printed).toEqual(["2000.000100", "2001.000100"]);
-  expect(await cursor()).toEqual(["2001.000100"]);
+  expect((await restarted.list()).map((t) => t.seenTs)).toEqual(["3000.000100"]);
 });
 
 test("the thread ledger survives a restart: a new process still watches threads posted before it", async () => {
