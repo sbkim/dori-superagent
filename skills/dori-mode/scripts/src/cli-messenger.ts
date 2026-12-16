@@ -176,6 +176,7 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   const slack = new Slack(fetchHttp, realClock, auth, undefined, ledger);
   const who = await slack.call("auth.test", {});
   const selfUserId = String(who["user_id"] ?? die("auth.test returned no user_id"));
+  const selfBotId = typeof who["bot_id"] === "string" ? who["bot_id"] : undefined;
   const { trustedBotUsers } = config.slack;
   const told = new Set<string>();
   const warn = (message: string) => {
@@ -199,8 +200,8 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
   const poll = async () => {
     // Printed as each line arrives, before its ts is saved: a crash replays at worst what was not printed.
     if (mainline !== undefined)
-      await pollSlackMainline(slack, mainline, { selfUserId, trustedBotUsers, warn, sinceMs }, print);
-    for (const i of await pollSlackInbound(slack, ledger, { selfUserId, trustedBotUsers, warn })) print(i);
+      await pollSlackMainline(slack, mainline, { selfUserId, selfBotId, trustedBotUsers, warn, sinceMs }, print);
+    await pollSlackInbound(slack, ledger, { selfUserId, selfBotId, trustedBotUsers, warn }, print);
   };
   if (appToken === undefined) {
     console.log("INBOUND_READY slack");
@@ -211,6 +212,7 @@ const inbound: Command = async ({ key, loopMinutes, values, config }) => {
     open: webSocketLine,
     sleep: (ms) => Bun.sleep(ms),
     selfUserId,
+    selfBotId,
     trustedBotUsers,
     emit: print,
     warn,

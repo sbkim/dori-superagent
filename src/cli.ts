@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
+import { runBuild } from "./builds.ts";
 import { runBacklog, runDuty, runLoop } from "./cli-loops.ts";
 import { status, up } from "./cli-up.ts";
 import { done, ready, report, startLane } from "./lanes.ts";
@@ -34,6 +35,7 @@ const COMMANDS = new Set([
   "loop",
   "backlog",
   "migrate",
+  "build",
 ]);
 
 /** Prints the line for a delivery that did not land now and returns the exit code: HELD 3, everything else 0. */
@@ -141,7 +143,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       return runBacklog(d, a, x);
     case "review": {
       const r = await review(d, need(x, "PR"), one(a, "model"));
-      console.log(`REVIEW ${x} head=${r.sha} verdict=${r.verdict}`);
+      // A self-check, not a review: the receipt keeps CLEAR for the merge gate, but the printed word is never CLEAR.
+      console.log(`REVIEW ${x} head=${r.sha} ${r.verdict === "CLEAR" ? "self-check passed" : "self-check blocked"}`);
       return r.verdict === "CLEAR" ? 0 : 1;
     }
     case "merge":
@@ -153,6 +156,8 @@ export async function main(argv: readonly string[], d: Deps = defaultDeps()): Pr
       return 0;
     case "migrate":
       return runMigrate(d, a);
+    case "build":
+      return runBuild(d, a, x);
     case "status":
       status(d);
       return 0;

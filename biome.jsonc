@@ -44,5 +44,12 @@
   },
   "assist": {
     "enabled": false
-  }
+  },
+  "overrides": [
+    {
+      // The runner-guard tests write GitHub Actions expressions (`${{ ... }}`) as plain workflow text.
+      "includes": ["scripts/check-workflow-runners.test.ts"],
+      "linter": { "rules": { "suspicious": { "noTemplateCurlyInString": "off" } } }
+    }
+  ]
 }

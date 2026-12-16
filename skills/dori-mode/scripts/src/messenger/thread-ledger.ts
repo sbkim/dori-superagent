@@ -41,12 +41,16 @@ export class ThreadLedger {
     renameSync(tmp, this.file);
   }
 
+  /**
+   * Notes a thread the Dori posted in. A thread already watched keeps its cursor: a reply that came in after the last
+   * poll and before this post is still unread, and only the walk that prints it may move past it (the Dori's own post
+   * is skipped when the walk reaches it). A new thread is watched from the post.
+   */
   async record(channel: string, rootTs: string, postedTs: string): Promise<void> {
     await this.load();
     const k = this.key(channel, rootTs);
-    const prev = this.threads.get(k);
-    const seenTs = prev && tsAfter(prev.seenTs, postedTs) ? prev.seenTs : postedTs;
-    this.threads.set(k, { channel, rootTs, seenTs });
+    if (this.threads.has(k)) return;
+    this.threads.set(k, { channel, rootTs, seenTs: postedTs });
     await this.save();
   }
 
