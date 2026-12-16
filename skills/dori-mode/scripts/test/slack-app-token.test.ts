@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { APP_TOKEN_FILE_NAME, slackAppToken, TokenFileError } from "../src/slack-token.ts";
+import { APP_TOKEN_FILE_NAME, slackAppToken } from "../src/slack-app-token.ts";
+import { TokenFileError } from "../src/slack-token.ts";
 import { withState } from "./fakes.ts";
 
 // The app-level token Socket Mode connects with is read from an owner-only file in the home, never from a variable.

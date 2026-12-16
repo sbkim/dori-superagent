@@ -4,7 +4,8 @@ import type { FlowDeps } from "./done-flow.ts";
 import type { SlackAuth } from "./messenger/slack.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { runtimesOf } from "./run.ts";
-import { slackAppToken, slackToken } from "./slack-token.ts";
+import { slackAppToken } from "./slack-app-token.ts";
+import { slackToken } from "./slack-token.ts";
 
 export const die = (message: string, code = 1): never => {
   console.error(message);
