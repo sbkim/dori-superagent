@@ -23,6 +23,8 @@ type Workspace = {
   nextTs: number;
   /** The Slack error a method answers instead of its result. */
   refuse?: Record<string, string>;
+  /** `channel:rootTs` of threads whose root was deleted: conversations.replies answers thread_not_found. */
+  gone?: string[];
 };
 
 // Like the live API (#180): these read only a form body and answer invalid_arguments to JSON.
@@ -62,6 +64,7 @@ const slackFake = (w: Workspace) => {
       return body({ channel: p["channel"], ts });
     }
     if (method === "conversations.replies") {
+      if (w.gone?.includes(`${p["channel"]}:${p["ts"]}`)) return answer("thread_not_found");
       const all = w.replies[`${p["channel"]}:${p["ts"]}`] ?? [];
       return body({ messages: all.filter((m) => Number(m.ts) > Number(p["oldest"] ?? 0)) });
     }
@@ -196,6 +199,30 @@ test("a reply whose line never got out is read again, even after the Dori posts 
   await pollSlackInbound(slack, restarted, identity, (i) => printed.push(i.ts));
   expect(printed).toEqual(["2000.000100", "2001.000100"]);
   expect((await restarted.list()).map((t) => t.seenTs)).toEqual(["3000.000100"]);
+});
+
+test("a thread whose root is gone is dropped from the ledger, and the walk goes on to the threads after it", async () => {
+  const { w, slack, ledger, calls } = setup("gone");
+  const gone = await slack.post("C6", "deleted later");
+  const live = await slack.post("C7", "still here");
+  w.gone = [`C6:${gone.ts}`];
+  w.replies[`C7:${live.ts}`]?.push({ ts: "2000.000100", user: "U_OWNER", text: "reply" });
+  const warned: string[] = [];
+  const got = await pollSlackInbound(slack, ledger, { ...identity, warn: (m) => warned.push(m) });
+  expect(got.map((i) => [i.source, i.channel, i.ts])).toEqual([["own-thread", "C7", "2000.000100"]]);
+  expect(warned).toEqual([expect.stringContaining(`thread_not_found (C6 ${gone.ts})`)]);
+  expect((await ledger.list()).map((t) => t.channel)).toEqual(["C7"]);
+  const reads = calls.filter((c) => c === "conversations.replies").length;
+  await pollSlackInbound(slack, ledger, identity);
+  expect(calls.filter((c) => c === "conversations.replies").length - reads).toBe(1);
+});
+
+test("any other refusal of a thread read still fails the poll and keeps the thread", async () => {
+  const { w, slack, ledger } = setup("refused");
+  await slack.post("C8", "watching");
+  w.refuse = { "conversations.replies": "channel_not_found" };
+  await expect(pollSlackInbound(slack, ledger, identity)).rejects.toThrow("channel_not_found");
+  expect((await ledger.list()).map((t) => t.channel)).toEqual(["C8"]);
 });
 
 test("the thread ledger survives a restart: a new process still watches threads posted before it", async () => {

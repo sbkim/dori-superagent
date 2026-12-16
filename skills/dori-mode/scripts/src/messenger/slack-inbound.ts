@@ -157,13 +157,23 @@ export const pollSlackInbound = async (
   }
 
   for (const t of await ledger.list()) {
-    const r = (await slack.call("conversations.replies", {
-      channel: t.channel,
-      ts: t.rootTs,
-      oldest: t.seenTs,
-      inclusive: false,
-      limit: 50,
-    })) as { messages?: readonly Msg[] };
+    let r: { messages?: readonly Msg[] };
+    try {
+      r = (await slack.call("conversations.replies", {
+        channel: t.channel,
+        ts: t.rootTs,
+        oldest: t.seenTs,
+        inclusive: false,
+        limit: 50,
+      })) as { messages?: readonly Msg[] };
+    } catch (e) {
+      // A thread whose root was deleted answers thread_not_found for good: it is dropped, so it never again stops the
+      // walk before the threads after it. Any other refusal still fails the poll.
+      if (!(e instanceof MessengerError) || e.code !== "thread_not_found") throw e;
+      opts.warn?.(`slack conversations.replies: thread_not_found (${t.channel} ${t.rootTs}); no longer watching it`);
+      await ledger.forget(t.channel, t.rootTs);
+      continue;
+    }
     let newest = t.seenTs;
     for (const m of r.messages ?? []) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
