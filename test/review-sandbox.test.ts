@@ -83,6 +83,8 @@ describe("dori review sandbox", () => {
     expect(reviewed).toBe(false);
     expect(d.store.receipt("o/r#9", head)).toBeUndefined();
     const fetch = w.calls.find((c) => c.cmd === "git" && c.argv.includes("fetch"))!;
-    expect(existsSync(String(fetch.argv[1]).replace(/\/repo$/, ""))).toBe(false);
+    const checkout = String(fetch.argv[fetch.argv.indexOf("-C") + 1]);
+    expect(checkout).toEndWith("/repo");
+    expect(existsSync(checkout.replace(/\/repo$/, ""))).toBe(false);
   });
 });
