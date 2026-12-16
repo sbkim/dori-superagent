@@ -205,8 +205,10 @@ test("a thread Slack cannot find is skipped with its cursor kept, and the walk g
   const { w, slack, ledger } = setup("gone");
   const gone = await slack.post("C6", "deleted later");
   const live = await slack.post("C7", "still here");
-  const cursors = async () => (await new ThreadLedger(join(state.dir, "gone.json")).list()).map((t) => t.seenTs);
-  const before = await cursors();
+  const cursorOf = async (channel: string) =>
+    (await new ThreadLedger(join(state.dir, "gone.json")).list()).find((t) => t.channel === channel)?.seenTs;
+  // Read past the root already, so a skip that rewinds the cursor to the root is caught too.
+  await ledger.markSeen("C6", gone.ts, "1500.000100");
   w.gone = [`C6:${gone.ts}`];
   w.replies[`C6:${gone.ts}`]?.push({ ts: "2000.000100", user: "U_OWNER", text: "while unfindable" });
   w.replies[`C7:${live.ts}`]?.push({ ts: "2001.000100", user: "U_OWNER", text: "reply" });
@@ -214,7 +216,7 @@ test("a thread Slack cannot find is skipped with its cursor kept, and the walk g
   const got = await pollSlackInbound(slack, ledger, { ...identity, warn: (m) => warned.push(m) });
   expect(got.map((i) => [i.channel, i.ts])).toEqual([["C7", "2001.000100"]]);
   expect(warned).toEqual([expect.stringContaining(`thread_not_found (C6 ${gone.ts})`)]);
-  expect((await cursors())[0]).toEqual(before[0]);
+  expect(await cursorOf("C6")).toBe("1500.000100");
 
   // Once Slack finds the thread again, what came in while it could not is delivered.
   w.gone = [];
