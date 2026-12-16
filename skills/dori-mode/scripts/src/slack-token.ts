@@ -15,9 +15,9 @@ export const WIN32_ACL_NOTICE = "the token file's NTFS ACL is not checked on Win
 
 export class TokenFileError extends Error {}
 
-type Env = Readonly<Record<string, string | undefined>>;
+export type Env = Readonly<Record<string, string | undefined>>;
 /** The reading process's uid; undefined where there is none (Windows). Injectable for tests. */
-type Uid = number | undefined;
+export type Uid = number | undefined;
 
 /**
  * Reads the token file through ONE open file: the mode, the owner and the type are checked on that descriptor and the
@@ -26,7 +26,7 @@ type Uid = number | undefined;
  * and owner-only (no group or other bits). The mode and owner are POSIX checks: on Windows stat reports 0666 or 0444 and
  * no uid, so there the NTFS ACL is the owner's job and boot says so (WIN32_ACL_NOTICE).
  */
-const readTokenFile = (path: string, platform: string, uid: Uid, label = "DORI_SLACK_TOKEN_FILE"): string => {
+export const readTokenFile = (path: string, platform: string, uid: Uid, label = "DORI_SLACK_TOKEN_FILE"): string => {
   // `path` is already resolved (see tokenFileToRead). POSIX opens it as-is with O_NOFOLLOW, so a link put at that name
   // after it was resolved is refused, never followed.
   const posix = platform !== "win32";
@@ -76,43 +76,6 @@ export const slackToken = (
   return path ? readTokenFile(path, platform, uid) : undefined;
 };
 
-/** The app-level token file Socket Mode reads next to the config when DORI_SLACK_APP_TOKEN_FILE is not set. */
-export const APP_TOKEN_FILE_NAME = "slack-app-token";
-export const APP_TOKEN_FILE_VAR = "DORI_SLACK_APP_TOKEN_FILE";
-/** The first word of the error when there is no app-level token file at all. */
-export const NO_SLACK_APP_TOKEN = "NO_SLACK_APP_TOKEN";
-
-/**
- * The app-level token (`xapp-`) that opens a Socket Mode connection, read only from a file: the one
- * DORI_SLACK_APP_TOKEN_FILE names, else this home's slack-app-token. There is no variable holding the token itself, since
- * hc puts a session's env on its command line (#200). The file must resolve inside this home (no flag lets one outside
- * in: no lane is ever handed this token) and pass the same checks as the bot token's file. No file is a TokenFileError
- * starting NO_SLACK_APP_TOKEN, never read as no push.
- */
-export const slackAppToken = (
-  env: Env = process.env,
-  platform: string = process.platform,
-  uid: Uid = process.getuid?.(),
-  configFile: string = configPath(),
-): string => {
-  const home = homeOf(configFile);
-  const named = env[APP_TOKEN_FILE_VAR];
-  const own = join(home, APP_TOKEN_FILE_NAME);
-  if (!named && !existsSync(own))
-    throw new TokenFileError(
-      `${NO_SLACK_APP_TOKEN}: write the app-level token (xapp-...) to ${own} (chmod 600), or name its file in ${APP_TOKEN_FILE_VAR}`,
-    );
-  const file = real(named ? (isAbsolute(named) ? named : `${process.cwd()}${sep}${named}`) : own);
-  if (!inside(home, file))
-    throw new TokenFileError(
-      `${APP_TOKEN_FILE_VAR} ${file} is outside this home (${home}), so it may be another home's`,
-    );
-  const token = readTokenFile(file, platform, uid, APP_TOKEN_FILE_VAR);
-  if (!token.startsWith("xapp-"))
-    throw new TokenFileError(`${APP_TOKEN_FILE_VAR} ${file} does not hold an app-level token (xapp-...)`);
-  return token;
-};
-
 /** Set by launch beside DORI_SLACK_TOKEN_FILE to the same string: the path a lane gets is already resolved. */
 export const RESOLVED_MARK = "DORI_SLACK_TOKEN_FILE_RESOLVED";
 /** Set by launch to the (resolved) home whose check that path passed; the mark holds only in that same home. */
@@ -142,7 +105,7 @@ export const tokenFileNotice = (env: Env = process.env, platform: string = proce
  * A missing path resolves through its parent. A link whose target does not exist is refused: the lane would follow it
  * wherever it later points.
  */
-const real = (path: string): string => {
+export const real = (path: string): string => {
   try {
     return realpathSync.native(path);
   } catch {
@@ -169,12 +132,12 @@ const real = (path: string): string => {
  * not exist yet falls back to its directory, resolved the same way (never `resolve()` first, which drops `..` on paper). `realpathSync.native` (the OS's realpath): the JS one collapses `..`
  * on paper first and so misses the link.
  */
-const homeOf = (configFile: string): string =>
+export const homeOf = (configFile: string): string =>
   existsSync(configFile)
     ? dirname(realpathSync.native(configFile))
     : real(isAbsolute(configFile) ? dirname(configFile) : `${process.cwd()}${sep}${dirname(configFile)}`);
 /** Whether an already-resolved path is inside an already-resolved directory. */
-const inside = (dir: string, path: string): boolean => {
+export const inside = (dir: string, path: string): boolean => {
   const rel = relative(dir, path);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };

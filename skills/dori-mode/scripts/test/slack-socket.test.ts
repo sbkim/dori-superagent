@@ -6,7 +6,6 @@ import type { Inbound } from "../src/messenger/slack-inbound.ts";
 import {
   fileSeenStore,
   type OpenSocket,
-  pollGate,
   printOnce,
   type SocketEvents,
   socketMode,
@@ -223,29 +222,4 @@ test("a damaged seen file is told of once and the watch starts with nothing seen
   expect(seen.has("D1:1.1")).toBe(false);
   expect(warned).toHaveLength(1);
   expect(warned[0]).toContain("cannot be read");
-});
-
-test("the poll runs every tick while the socket is down, once after each (re)open, then only every slowMs", () => {
-  let open = false;
-  let opens = 0;
-  let at = 0;
-  const due = pollGate({ isOpen: () => open, opens: () => opens }, 15 * 60_000, () => at);
-  expect([due(), due()]).toEqual([true, true]);
-  open = true;
-  opens = 1;
-  at = 60_000;
-  expect(due()).toBe(true);
-  at = 120_000;
-  expect(due()).toBe(false);
-  at = 60_000 + 15 * 60_000;
-  expect(due()).toBe(true);
-  open = false;
-  at += 60_000;
-  expect(due()).toBe(true);
-  open = true;
-  opens = 2;
-  at += 60_000;
-  expect(due()).toBe(true);
-  at += 60_000;
-  expect(due()).toBe(false);
 });
