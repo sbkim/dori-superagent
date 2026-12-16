@@ -5,7 +5,8 @@
     "test/**/*.test.ts",
     "skills/dori-mode/scripts/test/**/*.test.ts",
     "skills/dori-mode/scripts/test/record-fetch.ts",
-    "skills/dori-mode/scripts/test/slack-inbound-fetch.ts"
+    "skills/dori-mode/scripts/test/slack-inbound-fetch.ts",
+    "skills/dori-mode/scripts/test/preload.ts"
   ],
   "project": [
     "src/**/*.ts",
