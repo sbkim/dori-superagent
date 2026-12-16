@@ -63,7 +63,8 @@ export const fromOthers = (
   if (selfBotId && m.bot_id === selfBotId) return false;
   if (m.bot_id === undefined && m.bot_profile === undefined && m.subtype !== "bot_message")
     return m.subtype === undefined || PERSON_SUBTYPES.has(m.subtype);
-  if (!m.bot_id) return false;
+  // Slack's JSON is unchecked: only a non-empty id with no whitespace can stand behind the line's bot= tag.
+  if (typeof m.bot_id !== "string" || !/^\S+$/.test(m.bot_id)) return false;
   return trustedBotUsers.includes(m.user) && (m.subtype === undefined || m.subtype === "thread_broadcast");
 };
 

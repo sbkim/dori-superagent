@@ -59,18 +59,21 @@ test("Socket Mode hands the trusted list to each push: the trusted bot's line is
     },
     sleep: async () => {},
     selfUserId: SELF,
+    selfBotId: SELF_BOT,
     trustedBotUsers: trusted,
     emit: (i) => emitted.push(i),
     warn: () => {},
   });
   const running = mode.run();
   const on = await opened;
-  const envelope = (id: string, user: string) =>
-    JSON.stringify({ type: "events_api", envelope_id: id, payload: { event: pushed({ user, bot_id: "B1", ts: id }) } });
+  const envelope = (id: string, user: string, bot = "B1") =>
+    JSON.stringify({ type: "events_api", envelope_id: id, payload: { event: pushed({ user, bot_id: bot, ts: id }) } });
   on.message(envelope("1.1", TRUSTED));
   on.message(envelope("1.2", STRANGER));
+  // The Dori's own bot under a listed user id: acked, never emitted.
+  on.message(envelope("1.3", TRUSTED, SELF_BOT));
   expect(emitted.map((i) => [i.ts, i.user, i.bot])).toEqual([["1.1", TRUSTED, "B1"]]);
-  expect(acked).toEqual(["1.1", "1.2"]);
+  expect(acked).toEqual(["1.1", "1.2", "1.3"]);
   mode.stop();
   on.closed();
   await running;
@@ -186,6 +189,9 @@ const NEVER: Omit<Reply, "ts">[] = [
   { user: TRUSTED, subtype: "bot_message", text: "a bot message with no bot id" },
   { user: TRUSTED, bot_profile: { app_id: "A1" }, text: "a bot profile with no bot id" },
   { user: TRUSTED, bot_id: "", text: "an empty bot id" },
+  { user: TRUSTED, bot_id: "B 1", text: "a bot id with whitespace" },
+  // Slack's JSON is unchecked: a value that is not a string is no bot id.
+  { user: TRUSTED, bot_id: [] as unknown as string, text: "a bot id that is not a string" },
 ];
 // The controls that must still pass: a trusted bot's plain message, and a person an app helped write.
 const ALWAYS: Omit<Reply, "ts">[] = [
