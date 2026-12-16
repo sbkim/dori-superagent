@@ -33,7 +33,10 @@ export type InboundOptions = {
   /** Slack user ids of bots whose messages count as the owner's instructions; any other bot's are skipped. */
   readonly trustedBotUsers?: readonly string[];
   readonly threadsViewLimit?: number;
-  /** Told when a call is skipped because this token cannot make it; the caller decides how often to repeat it. */
+  /**
+   * Told when a call is skipped because this token cannot make it, or a watched thread is skipped because Slack cannot
+   * find it; the caller decides how often to repeat it.
+   */
   readonly warn?: (message: string) => void;
 };
 
@@ -157,13 +160,23 @@ export const pollSlackInbound = async (
   }
 
   for (const t of await ledger.list()) {
-    const r = (await slack.call("conversations.replies", {
-      channel: t.channel,
-      ts: t.rootTs,
-      oldest: t.seenTs,
-      inclusive: false,
-      limit: 50,
-    })) as { messages?: readonly Msg[] };
+    let r: { messages?: readonly Msg[] };
+    try {
+      r = (await slack.call("conversations.replies", {
+        channel: t.channel,
+        ts: t.rootTs,
+        oldest: t.seenTs,
+        inclusive: false,
+        limit: 50,
+      })) as { messages?: readonly Msg[] };
+    } catch (e) {
+      // A thread whose root Slack cannot find (deleted, most likely) must not stop the walk before the threads after
+      // it. It is skipped with its cursor kept, so a lookup that recovers still delivers what came in meanwhile. Any
+      // other refusal still fails the poll.
+      if (!(e instanceof MessengerError) || e.code !== "thread_not_found") throw e;
+      opts.warn?.(`slack conversations.replies: thread_not_found (${t.channel} ${t.rootTs}); skipping that thread`);
+      continue;
+    }
     let newest = t.seenTs;
     for (const m of r.messages ?? []) {
       if (!m.ts || !tsAfter(m.ts, t.seenTs)) continue;
