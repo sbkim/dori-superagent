@@ -100,7 +100,15 @@ test("the main-line poll delivers a trusted bot's message and skips another bot'
   expect(unlisted.lines.map((i) => i.ts)).toEqual(["105.000000"]);
 });
 
-type Reply = { ts: string; user: string; bot_id?: string; subtype?: string; text: string };
+type Reply = {
+  ts: string;
+  user: string;
+  bot_id?: string;
+  bot_profile?: { app_id?: string };
+  app_id?: string;
+  subtype?: string;
+  text: string;
+};
 
 const threadWith = async (replies: Reply[], unread: Reply[] = []) => {
   const http: Http = async (req: HttpRequest): Promise<HttpResponse> => {
@@ -169,6 +177,46 @@ test("a trusted bot's reply in the threads view does not move the thread past an
     ["threads-view", "2002.000100"],
   ]);
   expect((await ledger.list()).map((t) => t.seenTs)).toEqual(["2002.000100"]);
+});
+
+// Written under a listed user id, none of these may pass: the Dori's own bot, and bot shapes with no usable bot id.
+const SELF_BOT = "B_SELF";
+const NEVER: Omit<Reply, "ts">[] = [
+  { user: TRUSTED, bot_id: SELF_BOT, text: "the Dori's own bot" },
+  { user: TRUSTED, subtype: "bot_message", text: "a bot message with no bot id" },
+  { user: TRUSTED, bot_profile: { app_id: "A1" }, text: "a bot profile with no bot id" },
+  { user: TRUSTED, bot_id: "", text: "an empty bot id" },
+];
+// The controls that must still pass: a trusted bot's plain message, and a person an app helped write.
+const ALWAYS: Omit<Reply, "ts">[] = [
+  { user: TRUSTED, bot_id: "B1", text: "the trusted bot" },
+  { user: OTHER, app_id: "A_CLAUDE", text: "an app helped me write this" },
+];
+const numbered = (from: number) => [...NEVER, ...ALWAYS].map((m, n) => ({ ...m, ts: `${from + n}.000100` }));
+const passing = (from: number) => ALWAYS.map((_, n) => `${from + NEVER.length + n}.000100`);
+const self = { selfUserId: SELF, selfBotId: SELF_BOT, trustedBotUsers: trusted };
+
+test("the Dori's own bot id and a bot with no usable bot id are skipped on every path, even under a listed user id", async () => {
+  const pushedTs = numbered(3000).filter((m) => socketInbound(pushed(m), SELF, trusted, SELF_BOT) !== undefined);
+  expect(pushedTs.map((m) => m.ts)).toEqual(passing(3000));
+
+  const own = await threadWith(numbered(4000));
+  const ownGot = await pollSlackInbound(own.slack, own.ledger, self);
+  expect(ownGot.map((i) => [i.source, i.ts])).toEqual(passing(4000).map((ts) => ["own-thread", ts]));
+
+  const view = await threadWith([], numbered(5000));
+  const viewGot = await pollSlackInbound(view.slack, view.ledger, self);
+  expect(viewGot.map((i) => [i.source, i.ts])).toEqual(passing(5000).map((ts) => ["threads-view", ts]));
+
+  const w = {
+    conversations: [{ id: "D1", im: true }],
+    history: { D1: numbered(6000).map(({ ts, ...fields }) => msg(ts, fields)) },
+  };
+  const main = await poll(w, memoryStore({ D1: "100.000000" }), undefined, {
+    trustedBotUsers: trusted,
+    selfBotId: SELF_BOT,
+  });
+  expect(main.lines.map((i) => i.ts)).toEqual(passing(6000));
 });
 
 test("without a trusted list the own-thread walk skips every bot", async () => {

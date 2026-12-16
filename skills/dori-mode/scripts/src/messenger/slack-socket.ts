@@ -52,9 +52,10 @@ export const socketInbound = (
   e: MessageEvent | undefined,
   selfUserId: string,
   trustedBotUsers: readonly string[] = [],
+  selfBotId?: string,
 ): Inbound | undefined => {
   if (e?.type !== "message" || e.subtype !== undefined) return undefined;
-  if (!e.channel || !e.ts || !fromOthers(e, selfUserId, trustedBotUsers)) return undefined;
+  if (!e.channel || !e.ts || !fromOthers(e, selfUserId, trustedBotUsers, selfBotId)) return undefined;
   return {
     source: "socket",
     channel: e.channel,
@@ -75,6 +76,8 @@ export type SocketModeOptions = {
   readonly open: OpenSocket;
   readonly sleep: (ms: number) => Promise<void>;
   readonly selfUserId: string;
+  /** The Dori's own bot id: its messages are never delivered. */
+  readonly selfBotId?: string | undefined;
   /** Slack user ids of the bots whose messages are delivered like a person's. */
   readonly trustedBotUsers?: readonly string[];
   readonly emit: (inbound: Inbound) => void;
@@ -133,7 +136,12 @@ export const socketMode = (opts: SocketModeOptions) => {
           }
           if (envelope.envelope_id === undefined) return;
           if (envelope.type === "events_api") {
-            const inbound = socketInbound(envelope.payload?.event, opts.selfUserId, opts.trustedBotUsers);
+            const inbound = socketInbound(
+              envelope.payload?.event,
+              opts.selfUserId,
+              opts.trustedBotUsers,
+              opts.selfBotId,
+            );
             if (inbound) opts.emit(inbound);
           }
           line.send(JSON.stringify({ envelope_id: envelope.envelope_id }));

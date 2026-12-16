@@ -19,6 +19,7 @@ type Msg = {
   readonly user?: string;
   readonly text?: string;
   readonly bot_id?: string;
+  readonly bot_profile?: { readonly app_id?: string };
   readonly subtype?: string;
   readonly channel?: string;
 };
@@ -27,6 +28,8 @@ type Counted = { readonly id: string; readonly has_unreads?: boolean; readonly m
 
 export type InboundOptions = {
   readonly selfUserId: string;
+  /** The Dori's own bot id (auth.test `bot_id`): its messages are never delivered, whatever user id they carry. */
+  readonly selfBotId?: string | undefined;
   /** Slack user ids of bots whose messages count as the owner's instructions; any other bot's are skipped. */
   readonly trustedBotUsers?: readonly string[];
   readonly threadsViewLimit?: number;
@@ -37,20 +40,30 @@ export type InboundOptions = {
 /**
  * Whether a message's author may reach the lead: someone other than the Dori itself, and not a bot unless the owner
  * listed that bot's user id as trusted. A message an app helped someone compose carries the app's id but no bot id:
- * it is its author's. A trusted bot's message counts only as a plain message or as a thread reply also sent to the
- * channel (`thread_broadcast`), which the thread walks deliver: any other subtype is an event, not a request.
+ * it is its author's. A message shaped like a bot's (a bot id, a bot profile or the `bot_message` subtype) is a bot's,
+ * and one with no usable bot id is never delivered, listed or not: the tag a consumer reads would be missing. A trusted
+ * bot's message counts only as a plain message or as a thread reply also sent to the channel (`thread_broadcast`), which
+ * the thread walks deliver: any other subtype is an event, not a request. A person's message counts as a plain one, a
+ * thread broadcast, a file share or a `/me` action; an edit, a deletion, a join and the other housekeeping events do not.
  */
+const PERSON_SUBTYPES: ReadonlySet<string> = new Set(["thread_broadcast", "file_share", "me_message"]);
+
 export const fromOthers = (
   m: {
     readonly user?: string | undefined;
     readonly bot_id?: string | undefined;
+    readonly bot_profile?: unknown;
     readonly subtype?: string | undefined;
   },
   selfUserId: string,
   trustedBotUsers: readonly string[] = [],
+  selfBotId?: string,
 ): boolean => {
   if (!m.user || m.user === selfUserId) return false;
-  if (!m.bot_id) return true;
+  if (selfBotId && m.bot_id === selfBotId) return false;
+  if (m.bot_id === undefined && m.bot_profile === undefined && m.subtype !== "bot_message")
+    return m.subtype === undefined || PERSON_SUBTYPES.has(m.subtype);
+  if (!m.bot_id) return false;
   return trustedBotUsers.includes(m.user) && (m.subtype === undefined || m.subtype === "thread_broadcast");
 };
 
@@ -93,10 +106,16 @@ async function userTokenOnly(
   }
 }
 
+/**
+ * One poll of the thread walks and the unread counts. Each line is emitted as it is found, and a watched thread's
+ * cursor moves only after every line from that thread is out, so a crash replays at worst what was not printed; the
+ * caller's dedupe absorbs a replay. The lines are also returned, in the order they were emitted.
+ */
 export const pollSlackInbound = async (
   slack: Slack,
   ledger: ThreadLedger,
   opts: InboundOptions,
+  emit: (inbound: Inbound) => void = () => {},
 ): Promise<Inbound[]> => {
   const out: Inbound[] = [];
   const seen = new Set<string>();
@@ -104,9 +123,10 @@ export const pollSlackInbound = async (
     const k = `${i.channel}:${i.ts}`;
     if (seen.has(k)) return;
     seen.add(k);
+    emit(i);
     out.push(i);
   };
-  const authored = (m: Msg) => fromOthers(m, opts.selfUserId, opts.trustedBotUsers);
+  const authored = (m: Msg) => fromOthers(m, opts.selfUserId, opts.trustedBotUsers, opts.selfBotId);
 
   const limit = opts.threadsViewLimit ?? 20;
   const view = (await userTokenOnly(

@@ -168,7 +168,7 @@ export const pollSlackMainline = async (
           !m.ts ||
           m.subtype !== undefined ||
           !tsAfter(m.ts, from) ||
-          !fromOthers(m, opts.selfUserId, opts.trustedBotUsers)
+          !fromOthers(m, opts.selfUserId, opts.trustedBotUsers, opts.selfBotId)
         )
           continue;
         emit({

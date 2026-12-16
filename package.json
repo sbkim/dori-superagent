@@ -15,10 +15,11 @@
     "lint:loc": "bun scripts/check-loc.ts",
     "lint:ratchet": "bun scripts/lint-ratchet.ts",
     "lint:ratchet:update": "bun scripts/lint-ratchet.ts --update",
+    "check:runners": "bun scripts/check-workflow-runners.ts",
     "knip": "knip",
     "test": "bun test ./test/ ./scripts/",
     "test:skill": "cd skills/dori-mode/scripts && bun test",
-    "ci": "bun run check && bun run typecheck && bun run knip && bun run lint:loc && bun run lint:ratchet && bun run test && bun run test:skill"
+    "ci": "bun run check && bun run typecheck && bun run knip && bun run lint:loc && bun run lint:ratchet && bun run check:runners && bun run test && bun run test:skill"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
