@@ -62,13 +62,6 @@ export class ThreadLedger {
     await this.save();
   }
 
-  /** Stops watching a thread, one whose root Slack no longer has. */
-  async forget(channel: string, rootTs: string): Promise<void> {
-    await this.load();
-    if (!this.threads.delete(this.key(channel, rootTs))) return;
-    await this.save();
-  }
-
   async list(): Promise<LedgerThread[]> {
     await this.load();
     return [...this.threads.values()];

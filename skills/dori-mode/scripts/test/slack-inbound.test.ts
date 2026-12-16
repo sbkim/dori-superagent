@@ -201,20 +201,25 @@ test("a reply whose line never got out is read again, even after the Dori posts 
   expect((await restarted.list()).map((t) => t.seenTs)).toEqual(["3000.000100"]);
 });
 
-test("a thread whose root is gone is dropped from the ledger, and the walk goes on to the threads after it", async () => {
-  const { w, slack, ledger, calls } = setup("gone");
+test("a thread Slack cannot find is skipped with its cursor kept, and the walk goes on to the threads after it", async () => {
+  const { w, slack, ledger } = setup("gone");
   const gone = await slack.post("C6", "deleted later");
   const live = await slack.post("C7", "still here");
+  const cursors = async () => (await new ThreadLedger(join(state.dir, "gone.json")).list()).map((t) => t.seenTs);
+  const before = await cursors();
   w.gone = [`C6:${gone.ts}`];
-  w.replies[`C7:${live.ts}`]?.push({ ts: "2000.000100", user: "U_OWNER", text: "reply" });
+  w.replies[`C6:${gone.ts}`]?.push({ ts: "2000.000100", user: "U_OWNER", text: "while unfindable" });
+  w.replies[`C7:${live.ts}`]?.push({ ts: "2001.000100", user: "U_OWNER", text: "reply" });
   const warned: string[] = [];
   const got = await pollSlackInbound(slack, ledger, { ...identity, warn: (m) => warned.push(m) });
-  expect(got.map((i) => [i.source, i.channel, i.ts])).toEqual([["own-thread", "C7", "2000.000100"]]);
+  expect(got.map((i) => [i.channel, i.ts])).toEqual([["C7", "2001.000100"]]);
   expect(warned).toEqual([expect.stringContaining(`thread_not_found (C6 ${gone.ts})`)]);
-  expect((await ledger.list()).map((t) => t.channel)).toEqual(["C7"]);
-  const reads = calls.filter((c) => c === "conversations.replies").length;
-  await pollSlackInbound(slack, ledger, identity);
-  expect(calls.filter((c) => c === "conversations.replies").length - reads).toBe(1);
+  expect((await cursors())[0]).toEqual(before[0]);
+
+  // Once Slack finds the thread again, what came in while it could not is delivered.
+  w.gone = [];
+  const again = await pollSlackInbound(slack, ledger, identity);
+  expect(again.map((i) => [i.channel, i.ts])).toEqual([["C6", "2000.000100"]]);
 });
 
 test("any other refusal of a thread read still fails the poll and keeps the thread", async () => {
