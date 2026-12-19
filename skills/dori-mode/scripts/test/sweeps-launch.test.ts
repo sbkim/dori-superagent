@@ -104,7 +104,9 @@ test("launch reports STARTUP_OK only on a ready agent status that shows a goal; 
   expect(await run(undefined, "Error: provider refused the key\n$ ", "worded-lane")).toStartWith(
     "STARTUP_UNCONFIRMED worded-lane w:p9",
   );
-  expect(await run("idle", "No API key found\n❯ ", "err-lane")).toBe("STARTUP_ERROR err-lane w:p9: No API key");
+  expect(await run("idle", "No API key found\n❯ ", "err-lane")).toBe(
+    "STARTUP_ERROR err-lane w:p9: No API key (model: anthropic/claude-opus-5-5)",
+  );
   expect(await run("blocked", "❯ ", "blocked-lane")).toStartWith("STARTUP_UNCONFIRMED blocked-lane w:p9");
   expect(await run("done", "❯ ", "done-lane")).toStartWith("STARTUP_UNCONFIRMED done-lane w:p9");
 

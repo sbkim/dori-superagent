@@ -42,6 +42,10 @@ export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promis
   if (!LANE_KEY.test(input.key)) throw new LaunchError(`key must match ${LANE_KEY}`);
   if (input.key === RESERVED_LANE_KEY)
     throw new LaunchError(`lane key "${RESERVED_LANE_KEY}" is reserved for the lead`);
+  if (input.model !== undefined && !/^[\w.-]+\/[^/\s]\S*$/.test(input.model))
+    throw new LaunchError(
+      "--model must include a provider: use provider/model (optionally followed by :thinking-level)",
+    );
   if (await deps.registry.read(input.key)) throw new LaunchError(`lane ${input.key} is already registered`);
   const errors = doneSyntaxErrors(input.done);
   if (errors.length) throw new LaunchError(`Done line is not checkable: ${errors.join("; ")}`);
@@ -128,7 +132,7 @@ const startLane = async (
   draft: Lane,
   preamble: string,
 ): Promise<{ readonly lane: Lane; readonly startup: string }> => {
-  const model = input.model ?? deps.config.defaultModel;
+  const model = draft.model ?? deps.config.defaultModel;
   const cwd = input.cwd ?? deps.config.defaultCwd;
   await Bun.write(input.brief, preamble);
   const rts = runtimesOf(deps);
@@ -179,7 +183,7 @@ const startupCheck = async (deps: FlowDeps, rts: Runtimes, ref: SessionRef, lane
   if (await closedMeanwhile(deps, rts, ref, key)) return `STARTUP_DONE ${key}`;
   const screen = await launchScreen(deps, rts, ref, key);
   if (screen === null) return `STARTUP_DONE ${key}`;
-  const bad = startupFailure(screen);
+  const bad = startupFailure(screen, lane.model);
   if (bad) return `STARTUP_ERROR ${key} ${pane}: ${bad}`;
   const { status, error } = await launchStatus(rts, ref);
   if (status === "gone" && (await launchFinished(deps, key))) return `STARTUP_DONE ${key}`;
@@ -223,7 +227,7 @@ const startupCheck = async (deps: FlowDeps, rts: Runtimes, ref: SessionRef, lane
       }
       // A late failure stops the agent. A working agent's own output may quote these phrases (a file or log it reads),
       // so only an idle agent with no goal is checked for one.
-      const failed = current !== "working" && !hasGoal(shown) ? startupFailure(shown) : null;
+      const failed = current !== "working" && !hasGoal(shown) ? startupFailure(shown, lane.model) : null;
       if (failed) return `STARTUP_ERROR ${key} ${pane}: ${failed}`;
     }
     return `STARTUP_OK ${key} ${pane}`;

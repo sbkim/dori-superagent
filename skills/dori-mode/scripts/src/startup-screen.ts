@@ -97,6 +97,7 @@ const EXTENSION_WARNING =
 // row. The startup checks therefore read the screen unwrapped: one line per line the agent printed.
 export const startupScreen = (rts: Runtimes, ref: SessionRef): Promise<string> =>
   rts.for(ref).read(ref, 40, { unwrapped: true });
-export const startupFailure = (screen: string): string | null => {
-  return firstFailure(screen.replace(EXTENSION_WARNING, ""));
+export const startupFailure = (screen: string, model?: string): string | null => {
+  const matched = firstFailure(screen.replace(EXTENSION_WARNING, ""));
+  return model && matched?.toLowerCase() === "no api key" ? `${matched} (model: ${model})` : matched;
 };
