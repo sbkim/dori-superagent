@@ -8,7 +8,7 @@ import {
   type SessionRef,
 } from "../../../../src/runtime/types.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { statusOf } from "./registry.ts";
+import { isTerminalStatus, statusOf } from "./registry.ts";
 import type { Clock } from "./run.ts";
 
 export class UnsafeTextError extends Error {}
@@ -151,13 +151,14 @@ export const closedMeanwhile = async (
   rts: Runtimes,
   ref: SessionRef,
   key: string,
-): Promise<boolean> => {
+): Promise<"closed" | "abandoned" | false> => {
   const lane = await deps.registry.read(key);
-  if (lane === null || statusOf(lane) !== "closed") return false;
+  const terminal = lane && statusOf(lane);
+  if (!terminal || !isTerminalStatus(terminal)) return false;
   if (AGENT_SESSION_KINDS.has(ref.runtime))
     await rts
       .for(ref)
       .close(ref)
       .catch(() => undefined);
-  return true;
+  return terminal;
 };

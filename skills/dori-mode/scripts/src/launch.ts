@@ -132,8 +132,7 @@ const startLane = async (
   draft: Lane,
   preamble: string,
 ): Promise<{ readonly lane: Lane; readonly startup: string }> => {
-  const model = draft.model ?? deps.config.defaultModel;
-  const cwd = input.cwd ?? deps.config.defaultCwd;
+  const { key, model = deps.config.defaultModel, cwd = deps.config.defaultCwd } = draft;
   await Bun.write(input.brief, preamble);
   const rts = runtimesOf(deps);
   let hosted: boolean;
@@ -170,7 +169,11 @@ const startLane = async (
     return { lane, startup: `STARTUP_ERROR ${input.key} ${pane}: start failed: ${lastLines(String(e))}` };
   }
   const startup = await startupCheck(deps, rts, ref, lane);
-  return { lane, startup: (await closedMeanwhile(deps, rts, ref, input.key)) ? `STARTUP_DONE ${input.key}` : startup };
+  const terminal = await closedMeanwhile(deps, rts, ref, key);
+  return {
+    lane,
+    startup: terminal === "abandoned" ? `STARTUP_ABANDONED ${key}` : terminal ? `STARTUP_DONE ${key}` : startup,
+  };
 };
 
 // A lane that starts but never sets its goal stops after its first turn, so a ready status alone is not a good start.

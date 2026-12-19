@@ -1,6 +1,6 @@
 import { formatRef, type SessionInfo } from "../../../../src/runtime/types.ts";
 import type { DoriConfig } from "./config.ts";
-import { type Lane, sessionOf, statusOf } from "./registry.ts";
+import { isTerminalStatus, type Lane, sessionOf, statusOf } from "./registry.ts";
 
 export type PaneState = "live" | "vanished" | "unassigned";
 
@@ -17,7 +17,7 @@ export const reconcilePanes = (
   const refOf = (lane: Lane) => sessionOf(lane);
   // A closed lane owns no pane: one left open by a failed close is unregistered, as in sync.
   const registered = new Set(
-    lanes.flatMap((l) => (refOf(l) && statusOf(l) !== "closed" ? [formatRef(refOf(l)!)] : [])),
+    lanes.flatMap((l) => (refOf(l) && !isTerminalStatus(statusOf(l)) ? [formatRef(refOf(l)!)] : [])),
   );
   return {
     lanes: lanes.map((lane) => ({

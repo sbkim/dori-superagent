@@ -3,7 +3,7 @@
 import type { FlowDeps } from "./done-flow.ts";
 import { goalShown, laneGoalStatus } from "./goal-record.ts";
 import { launchStatus } from "./launch-finished.ts";
-import { type Lane, sessionOf, statusOf } from "./registry.ts";
+import { isTerminalStatus, type Lane, sessionOf, statusOf } from "./registry.ts";
 import { runtimesOf } from "./run.ts";
 import { startupScreen } from "./startup-screen.ts";
 
@@ -13,7 +13,7 @@ const GOAL_SET: ReadonlySet<string> = new Set(["active", "complete"]);
 /** Writes the lane's mark on a fresh read; false when the lane was closed meanwhile, which is left as it is. */
 const mark = async (deps: FlowDeps, key: string, goalPending: Lane["goalPending"]): Promise<boolean> => {
   const lane = await deps.registry.read(key);
-  if (!lane || statusOf(lane) === "closed") return false;
+  if (!lane || isTerminalStatus(statusOf(lane))) return false;
   await deps.registry.write({ ...lane, goalPending });
   return true;
 };
@@ -57,7 +57,8 @@ const lookAgain = async (deps: FlowDeps, lane: Lane): Promise<string | undefined
 export const goalPendingTick = async (deps: FlowDeps, say: (line: string) => void): Promise<void> => {
   for (const listed of await deps.registry.list()) {
     // A paused lane is stopped on the owner's word; it is looked at again once resumed.
-    if (!listed.goalPending || statusOf(listed) === "closed" || statusOf(listed) === "paused") continue;
+    const status = statusOf(listed);
+    if (!listed.goalPending || isTerminalStatus(status) || status === "paused") continue;
     try {
       const line = await lookAgain(deps, listed);
       if (line) say(line);

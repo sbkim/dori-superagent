@@ -41,6 +41,7 @@ const USAGE = `dori <command> [options]
   worklog list [--open]                items as JSON; <stateDir>/worklog.md holds the same for reading
   close  <key> [--note TEXT] [--lesson TEXT] [--evidence PATH]
                                        close now (Done signals must read back live); an optional lesson never blocks it
+  abandon <key> --reason TEXT          end an unfinished lane without checking Done, marking its thread done, or removing its worktree
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status
   watch                                long-running: emits LANE_* lines every 30 s

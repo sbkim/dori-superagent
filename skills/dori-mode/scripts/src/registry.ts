@@ -13,7 +13,7 @@ export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
  */
 export const RESERVED_LANE_KEY = "lead";
 
-export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
+export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed" | "abandoned";
 export type Claim = { readonly at: string; readonly evidence: string; readonly emitted?: boolean };
 export type Objection = { readonly at: string; readonly reasons: readonly string[] };
 export type HistoryEntry = { readonly at: string; readonly status: LaneStatus; readonly note: string };
@@ -88,6 +88,9 @@ const sameSession = (a: SessionRef | undefined, b: SessionRef): boolean =>
 
 export const statusOf = (lane: Lane): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
 
+export const isTerminalStatus = (status: string): status is "closed" | "abandoned" =>
+  status === "closed" || status === "abandoned";
+
 export const withStatus = (
   lane: Lane,
   status: LaneStatus,
@@ -160,7 +163,7 @@ export class Registry {
   }
 
   async open(): Promise<Lane[]> {
-    return (await this.list()).filter((l) => statusOf(l) !== "closed");
+    return (await this.list()).filter((l) => !isTerminalStatus(statusOf(l)));
   }
 
   /**

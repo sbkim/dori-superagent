@@ -2,7 +2,7 @@
 import type { DoriConfig } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import type { SlackAuth } from "./messenger/slack.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { isTerminalStatus, type Lane, statusOf } from "./registry.ts";
 import { runtimesOf } from "./run.ts";
 import { slackAppToken } from "./slack-app-token.ts";
 import { slackToken } from "./slack-token.ts";
@@ -104,7 +104,8 @@ export const makeCli = (
       ? await deps.registry.read(k)
       : await deps.registry.bySession(runtimesOf(deps).selfAny(process.env));
     if (!found) return die(k ? `no registered lane "${k}"` : "no open lane is registered for this pane");
-    if (statusOf(found) === "closed") return die(`lane ${found.key} is already closed`);
+    const status = statusOf(found);
+    if (isTerminalStatus(status)) return die(`lane ${found.key} is already ${status}`);
     return found;
   };
   return {
