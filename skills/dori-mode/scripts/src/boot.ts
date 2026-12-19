@@ -5,7 +5,7 @@ import type { SessionInfo } from "../../../../src/runtime/types.ts";
 import type { Slack } from "./messenger/slack.ts";
 import { driftCheck, workspaceCheck } from "./boot-checks.ts";
 import { type BootLane, finished, monitorCleanup, readMonitorManifests } from "./boot-monitors.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { isTerminalStatus, type Lane, statusOf } from "./registry.ts";
 import { nonLanePanes, reconcilePanes } from "./reconcile.ts";
 import { runtimesOf } from "./run.ts";
 import { listSessions } from "./sessions.ts";
@@ -149,7 +149,7 @@ export const bootCheck = async (deps: BootDeps): Promise<{ exitCode: number; lin
     const done = new Set(lanes.filter(finished).map((lane) => lane.key));
     const vanished = result.lanes.filter((lane) => lane.paneState === "vanished" && !done.has(lane.key));
     lines.push(
-      `PANES lead=${lead || "unconfigured"} leadState=${panes.some((p) => p.ref.id === lead) ? "live" : "missing"} registeredLive=${result.lanes.filter((l) => l.paneState === "live" && l.status !== "closed").length} vanished=${vanished.length} unregistered=${unregistered.length}`,
+      `PANES lead=${lead || "unconfigured"} leadState=${panes.some((p) => p.ref.id === lead) ? "live" : "missing"} registeredLive=${result.lanes.filter((l) => l.paneState === "live" && !isTerminalStatus(l.status)).length} vanished=${vanished.length} unregistered=${unregistered.length}`,
     );
     for (const lane of vanished)
       lines.push(

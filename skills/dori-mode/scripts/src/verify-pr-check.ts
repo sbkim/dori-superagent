@@ -57,9 +57,10 @@ const isSource = (path: string): boolean =>
 // A diff cannot prove a test is synchronous: include UI test candidates even
 // when its async setup is outside the patch. This intentionally errs wide.
 const isUiTest = (file: PrFile): boolean =>
+  /\.[cm]?[jt]sx?$/i.test(file.filename) &&
   isTest(file.filename) &&
   file.status !== "removed" &&
-  (/\.[jt]sx$/i.test(file.filename) ||
+  (/\.[cm]?[jt]sx$/i.test(file.filename) ||
     /(?:^|\/)(?:components?|features?|ui|e2e|browser|playwright)\//i.test(file.filename) ||
     /\b(?:WebView|document|window|page\.(?:goto|locator)|render|screen\.|waitFor|userEvent|fireEvent)\b/.test(
       file.patch ?? "",

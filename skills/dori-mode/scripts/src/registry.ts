@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { HerdrRuntime } from "../../../../src/runtime/herdr/index.ts";
 import type { SessionRef } from "../../../../src/runtime/types.ts";
+import { underLock } from "./heavy-lock.ts";
 import type { BudgetLimits } from "./supervision-observe.ts";
 
 export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
@@ -13,7 +14,7 @@ export const LANE_KEY = /^[a-z0-9][a-z0-9._-]{1,60}$/;
  */
 export const RESERVED_LANE_KEY = "lead";
 
-export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
+export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed" | "abandoned";
 export type Claim = { readonly at: string; readonly evidence: string; readonly emitted?: boolean };
 export type Objection = { readonly at: string; readonly reasons: readonly string[] };
 export type HistoryEntry = { readonly at: string; readonly status: LaneStatus; readonly note: string };
@@ -88,6 +89,9 @@ const sameSession = (a: SessionRef | undefined, b: SessionRef): boolean =>
 
 export const statusOf = (lane: Lane): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
 
+export const isTerminalStatus = (status: string): status is "closed" | "abandoned" =>
+  status === "closed" || status === "abandoned";
+
 export const withStatus = (
   lane: Lane,
   status: LaneStatus,
@@ -116,12 +120,27 @@ export class Registry {
     return (await f.exists()) ? upgradeLane((await f.json()) as Lane) : null;
   }
 
-  // temp file + rename so a concurrent reader never sees a half-written lane
   async write(lane: Lane): Promise<void> {
-    mkdirSync(this.dir, { recursive: true });
-    const tmp = `${this.path(lane.key)}.${process.pid}.tmp`;
+    await this.withLane(lane.key, async (current, save) => {
+      if (current?.status !== "abandoned") await save(lane);
+    });
+  }
+
+  // All writers share this lock with terminal effects: a sweep can keep a stale read, but cannot resurrect abandonment.
+  async withLane<T>(
+    key: string,
+    action: (current: Lane | null, save: (lane: Lane) => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    const dir = join(this.dir, ".locks", `lane-${encodeURIComponent(key)}`);
+    mkdirSync(dir, { recursive: true });
+    return underLock(dir, async () => action(await this.read(key), (lane) => this.save(key, lane)));
+  }
+
+  // Temp file + rename so a concurrent reader never sees a half-written lane.
+  private async save(key: string, lane: Lane): Promise<void> {
+    const tmp = `${this.path(key)}.${process.pid}.tmp`;
     await Bun.write(tmp, JSON.stringify(lane, null, 1));
-    renameSync(tmp, this.path(lane.key));
+    renameSync(tmp, this.path(key));
   }
 
   // Reading never creates the lanes directory (dori boot is read-only); write() creates it.
@@ -160,7 +179,7 @@ export class Registry {
   }
 
   async open(): Promise<Lane[]> {
-    return (await this.list()).filter((l) => statusOf(l) !== "closed");
+    return (await this.list()).filter((l) => !isTerminalStatus(statusOf(l)));
   }
 
   /**

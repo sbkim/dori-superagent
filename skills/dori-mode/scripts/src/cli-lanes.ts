@@ -1,5 +1,6 @@
 /** dori launch, adopt, attach, claim-done, object-done, close, pause and resume. */
 import { OmoHostRuntime } from "../../../../src/runtime/omo-host/index.ts";
+import { abandonLane } from "./abandon-lane.ts";
 import { type Command, die } from "./cli-context.ts";
 import { claimDone, closeLane, objectDone } from "./done-flow.ts";
 import { adoptLane } from "./launch-adopt.ts";
@@ -106,14 +107,26 @@ export const laneCommands: Readonly<Record<string, Command>> = {
   adopt,
   attach,
   "claim-done": async ({ key, need, lane, deps }) => {
-    console.log(await claimDone(deps, await lane(key), need("evidence")));
+    const line = await claimDone(deps, await lane(key), need("evidence"));
+    if (line.startsWith("REFUSED ")) return die(line, 2);
+    console.log(line);
   },
   "object-done": async ({ key, values, lane, deps }) => {
     const reasons = (values["reason"] as string[] | undefined)?.map((r) => r.trim()).filter(Boolean) ?? [];
     if (!reasons.length) die("--reason is required");
-    console.log(await objectDone(deps, await lane(key ?? die("object-done needs a lane key")), reasons));
+    const line = await objectDone(deps, await lane(key ?? die("object-done needs a lane key")), reasons);
+    if (line.startsWith("REFUSED ")) return die(line, 2);
+    console.log(line);
   },
   close,
+  abandon: async ({ key, strings, lane, deps }) => {
+    const [reason, ...extra] = strings("reason");
+    if (!reason?.trim()) return die("--reason is required");
+    if (extra.length) return die("give exactly one --reason");
+    const result = await abandonLane(deps, await lane(key ?? die("abandon needs a lane key")), reason.trim());
+    if (!result.abandoned) return die(result.line, 2);
+    console.log(result.line);
+  },
   pause: pauseOrResume,
   resume: pauseOrResume,
 };

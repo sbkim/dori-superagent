@@ -117,7 +117,7 @@ test("an agent that has not reported is waited for until startupWaitSeconds; a l
   expect(waits).toBe(2);
   // A failure that shows while the agent has not reported ends the wait too.
   expect(await run(["unknown"], ["PS> & omo", "No API key found\n$ "], "fail-later")).toBe(
-    "STARTUP_ERROR fail-later w:p9: No API key",
+    "STARTUP_ERROR fail-later w:p9: No API key (model: anthropic/claude-opus-5-5)",
   );
   expect(waits).toBe(2);
 });
@@ -194,11 +194,13 @@ test("on hc, a program that has not reported a status yet is waited for, and one
   );
   // A failure glued onto the end of the extension path by a join still counts, after either tail form.
   const glued = `${exact} imported from /x/extensions/quota-meter/index.jsNo API key found\n$ `;
-  expect(await launch("hc-glued", { ...atWidth, screen: glued })).toBe("STARTUP_ERROR hc-glued t1: No API key");
+  expect(await launch("hc-glued", { ...atWidth, screen: glued })).toBe(
+    "STARTUP_ERROR hc-glued t1: No API key (model: anthropic/claude-opus-5-5)",
+  );
   // A printed line exactly as wide as the pane is joined to the next one; a failure glued on after a letter still counts.
   const filled = "Loading providers ok\nNo API key found\n$ ";
   expect(await launch("hc-filled", { ...atWidth, cols: 20, screen: filled })).toBe(
-    "STARTUP_ERROR hc-filled t1: No API key",
+    "STARTUP_ERROR hc-filled t1: No API key (model: anthropic/claude-opus-5-5)",
   );
   // The everyday-word phrases glued onto a pane-wide line still count, as a provider prints them.
   for (const [i, line] of ["Rate limit exceeded", "Quota exceeded for model", "Usage limit reached"].entries()) {
