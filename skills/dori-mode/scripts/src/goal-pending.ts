@@ -5,6 +5,7 @@ import { goalShown, laneGoalStatus } from "./goal-record.ts";
 import { launchStatus } from "./launch-finished.ts";
 import { isTerminalStatus, type Lane, sessionOf, statusOf } from "./registry.ts";
 import { runtimesOf } from "./run.ts";
+import { closedMeanwhile } from "./sessions.ts";
 import { startupScreen } from "./startup-screen.ts";
 
 /** Goal record states that show the agent did set a goal. */
@@ -65,6 +66,9 @@ export const goalPendingTick = async (deps: FlowDeps, say: (line: string) => voi
     } catch (e) {
       // One lane's unreadable pane must not keep the other pending lanes from being looked at.
       say(`LANE_WATCH_WARN goal check ${listed.key}: ${String(e).slice(0, 200)}`);
+    } finally {
+      const ref = sessionOf(listed);
+      if (ref) await closedMeanwhile(deps, runtimesOf(deps), ref, listed.key);
     }
   }
 };

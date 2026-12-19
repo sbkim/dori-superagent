@@ -53,54 +53,59 @@ const goalCommand = async (
 const beforePause = (lane: Lane): LaneStatus =>
   lane.pausedFrom && PAUSABLE.has(lane.pausedFrom) ? lane.pausedFrom : "working";
 
-export const pauseLane = async (deps: FlowDeps, lane: Lane, note: string): Promise<PauseResult> => {
-  const status = statusOf(lane);
-  if (status === "paused") return { lane, lines: [`PAUSED ${lane.key} already`], code: 0 };
-  if (!PAUSABLE.has(status)) return { lane, lines: [`NOT_PAUSED ${lane.key} is ${status}, not working`], code: 2 };
-  const ref = sessionOf(lane);
-  if (!ref) return { lane, lines: [`PAUSE_UNVERIFIED ${lane.key} has no pane, so its goal cannot be paused`], code: 3 };
-  // The goal first: stopping the running turn must not hand off to a goal continuation. sendVerified delivers it under
-  // the status it reads, so a working agent gets it as queued input ("working"), an idle one under "idle".
-  const goal = await goalCommand(deps, ref, "/goal pause", PAUSED_SHOWN, "paused");
-  if (goal !== "confirmed")
-    return { lane, lines: [`PAUSE_UNVERIFIED ${lane.key} /goal pause ${goal}; lane left ${status}`], code: 3 };
-  const at = new Date(deps.clock.now()).toISOString();
-  const paused = withStatus(lane, "paused", note, at, {
-    pausedFrom: status,
-    pausedSeenWorking: undefined,
-    lastFreshnessNote: undefined,
+export const pauseLane = async (deps: FlowDeps, snapshot: Lane, note: string): Promise<PauseResult> =>
+  deps.registry.withLane(snapshot.key, async (current, save) => {
+    const lane = current?.status === "abandoned" ? current : snapshot;
+    const status = statusOf(lane);
+    if (status === "paused") return { lane, lines: [`PAUSED ${lane.key} already`], code: 0 };
+    if (!PAUSABLE.has(status)) return { lane, lines: [`NOT_PAUSED ${lane.key} is ${status}, not working`], code: 2 };
+    const ref = sessionOf(lane);
+    if (!ref)
+      return { lane, lines: [`PAUSE_UNVERIFIED ${lane.key} has no pane, so its goal cannot be paused`], code: 3 };
+    // The goal first: stopping the running turn must not hand off to a goal continuation. sendVerified delivers it under
+    // the status it reads, so a working agent gets it as queued input ("working"), an idle one under "idle".
+    const goal = await goalCommand(deps, ref, "/goal pause", PAUSED_SHOWN, "paused");
+    if (goal !== "confirmed")
+      return { lane, lines: [`PAUSE_UNVERIFIED ${lane.key} /goal pause ${goal}; lane left ${status}`], code: 3 };
+    const at = new Date(deps.clock.now()).toISOString();
+    const paused = withStatus(lane, "paused", note, at, {
+      pausedFrom: status,
+      pausedSeenWorking: undefined,
+      lastFreshnessNote: undefined,
+    });
+    await save(paused);
+    const rts = runtimesOf(deps);
+    const running = (await statusLookup(rts, ref)).status === "working";
+    if (running) await rts.for(ref).keys(ref, ["escape"]);
+    return {
+      lane: paused,
+      lines: [`PAUSED ${lane.key} goal paused${running ? ", running turn interrupted" : ""}`],
+      code: 0,
+    };
   });
-  await deps.registry.write(paused);
-  const rts = runtimesOf(deps);
-  const running = (await statusLookup(rts, ref)).status === "working";
-  if (running) await rts.for(ref).keys(ref, ["escape"]);
-  return {
-    lane: paused,
-    lines: [`PAUSED ${lane.key} goal paused${running ? ", running turn interrupted" : ""}`],
-    code: 0,
-  };
-};
 
-export const resumeLane = async (deps: FlowDeps, lane: Lane, note: string): Promise<PauseResult> => {
-  if (statusOf(lane) !== "paused")
-    return { lane, lines: [`NOT_RESUMED ${lane.key} is ${statusOf(lane)}, not paused`], code: 2 };
-  const ref = sessionOf(lane);
-  if (!ref)
-    return { lane, lines: [`RESUME_UNVERIFIED ${lane.key} has no pane, so its goal cannot be resumed`], code: 3 };
-  const goal = await goalCommand(deps, ref, "/goal resume", RESUMED_SHOWN, "active");
-  if (goal !== "confirmed")
-    return { lane, lines: [`RESUME_UNVERIFIED ${lane.key} /goal resume ${goal}; lane left paused`], code: 3 };
-  const now = deps.clock.now();
-  // Quiet time starts again at the resume: a long pause must not turn into an instant nudge.
-  const resumed = withStatus(lane, beforePause(lane), note, new Date(now).toISOString(), {
-    lastReplyAt: now,
-    pausedFrom: undefined,
-    pausedSeenWorking: undefined,
-    lastFreshnessNote: undefined,
+export const resumeLane = async (deps: FlowDeps, snapshot: Lane, note: string): Promise<PauseResult> =>
+  deps.registry.withLane(snapshot.key, async (current, save) => {
+    const lane = current?.status === "abandoned" ? current : snapshot;
+    if (statusOf(lane) !== "paused")
+      return { lane, lines: [`NOT_RESUMED ${lane.key} is ${statusOf(lane)}, not paused`], code: 2 };
+    const ref = sessionOf(lane);
+    if (!ref)
+      return { lane, lines: [`RESUME_UNVERIFIED ${lane.key} has no pane, so its goal cannot be resumed`], code: 3 };
+    const goal = await goalCommand(deps, ref, "/goal resume", RESUMED_SHOWN, "active");
+    if (goal !== "confirmed")
+      return { lane, lines: [`RESUME_UNVERIFIED ${lane.key} /goal resume ${goal}; lane left paused`], code: 3 };
+    const now = deps.clock.now();
+    // Quiet time starts again at the resume: a long pause must not turn into an instant nudge.
+    const resumed = withStatus(lane, beforePause(lane), note, new Date(now).toISOString(), {
+      lastReplyAt: now,
+      pausedFrom: undefined,
+      pausedSeenWorking: undefined,
+      lastFreshnessNote: undefined,
+    });
+    await save(resumed);
+    return { lane: resumed, lines: [`RESUMED ${lane.key} as ${statusOf(resumed)}, goal resumed`], code: 0 };
   });
-  await deps.registry.write(resumed);
-  return { lane: resumed, lines: [`RESUMED ${lane.key} as ${statusOf(resumed)}, goal resumed`], code: 0 };
-};
 
 export type PausedCheck = { readonly lane: Lane; readonly outcome: "working-while-paused" } | null;
 

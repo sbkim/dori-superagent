@@ -14,7 +14,7 @@ import { doneSyntaxErrors } from "./signals.ts";
 import type { BudgetLimits } from "./supervision-observe.ts";
 import { Lessons, renderLessons } from "./lessons.ts";
 import { laneLaunchEnv, TokenFileError } from "./slack-token.ts";
-import { startupFailure } from "./startup-screen.ts";
+import { lastLines, startupFailure } from "./startup-screen.ts";
 import { launchFinished, launchScreen, launchStatus } from "./launch-finished.ts";
 import { closedMeanwhile } from "./sessions.ts";
 
@@ -162,9 +162,14 @@ const startLane = async (
   });
   const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${input.brief} in full. You are the ${input.key} lane; report as the brief's footer says.`;
   try {
-    await rts
-      .for(ref)
-      .start(ref, hosted ? prompt : fill(deps.config.agentCommand, { model, prompt }).map(quoteForPane).join(" "));
+    const started = await deps.registry.withLane(key, async (current) => {
+      if (current?.status === "abandoned") return false;
+      await rts
+        .for(ref)
+        .start(ref, hosted ? prompt : fill(deps.config.agentCommand, { model, prompt }).map(quoteForPane).join(" "));
+      return true;
+    });
+    if (!started) return { lane, startup: `STARTUP_ABANDONED ${key}` };
   } catch (e) {
     return { lane, startup: `STARTUP_ERROR ${input.key} ${pane}: start failed: ${lastLines(String(e))}` };
   }
@@ -238,13 +243,3 @@ const startupCheck = async (deps: FlowDeps, rts: Runtimes, ref: SessionRef, lane
   const why = error ? `status lookup failed: ${error}` : `no ready agent status (${status ?? "none"})`;
   return `STARTUP_UNCONFIRMED ${key} ${pane}: ${why}; last lines: ${lastLines(screen)}`;
 };
-
-const lastLines = (screen: string): string =>
-  screen
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(-3)
-    .join(" / ")
-    .replace(/\/(Users|home|Volumes|private)\/\S+/g, "(local path)")
-    .slice(0, 240) || "(blank)";

@@ -101,3 +101,13 @@ export const startupFailure = (screen: string, model?: string): string | null =>
   const matched = firstFailure(screen.replace(EXTENSION_WARNING, ""));
   return model && matched?.toLowerCase() === "no api key" ? `${matched} (model: ${model})` : matched;
 };
+
+export const lastLines = (screen: string): string =>
+  screen
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(-3)
+    .join(" / ")
+    .replace(/\/(Users|home|Volumes|private)\/\S+/g, "(local path)")
+    .slice(0, 240) || "(blank)";

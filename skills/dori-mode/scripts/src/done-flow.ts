@@ -8,6 +8,7 @@ import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from ".
 import { sendVerified } from "./sessions.ts";
 import { checkDone, type SignalIo } from "./signals.ts";
 import { laneProcesses, stopLeftovers } from "./lane-processes.ts";
+import { discoverWorktrees, unpushedWork } from "./lane-worktrees.ts";
 import { memoryDirtyLine } from "./memory-guard.ts";
 import { Supervision } from "./supervision.ts";
 import { Lessons, type LessonInput } from "./lessons.ts";
@@ -32,144 +33,103 @@ const signalIo = (deps: FlowDeps, lane: Lane): SignalIo => ({
 
 const windowMs = (deps: FlowDeps): number => deps.config.closeAfterMin * 60_000;
 
-export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string): Promise<string> => {
-  const at = iso(deps.clock);
-  await deps.registry.write(
-    withStatus(lane, "done-claimed", evidence, at, { claim: { at, evidence, emitted: false } }),
-  );
-  const ref = sessionOf(lane);
-  if (ref) {
-    const closesAt = new Date(deps.clock.now() + windowMs(deps)).toISOString().slice(11, 16);
-    await sendVerified(
-      runtimesOf(deps),
-      deps.clock,
-      ref,
-      `[LEAD] done claim recorded for ${lane.key}: this lane closes automatically at ${closesAt}Z (${deps.config.closeAfterMin} minutes) unless the lead objects with reasons. Stay idle until then; an objection arrives here as [LEAD] not done.`,
-    );
-  }
-  return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}`;
-};
-
-export const objectDone = async (deps: FlowDeps, lane: Lane, reasons: readonly string[]): Promise<string> => {
-  const at = iso(deps.clock);
-  await deps.registry.write(withStatus(lane, "not-done", reasons.join("; "), at, { objection: { at, reasons } }));
-  const ref = sessionOf(lane);
-  if (ref)
-    await sendVerified(
-      runtimesOf(deps),
-      deps.clock,
-      ref,
-      `[LEAD] not done: ${reasons.join("; ")}; keep working, claim again when fixed`,
-    );
-  return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}`;
-};
-
-export const discoverWorktrees = async (
-  lane: Lane,
-  run: Runner,
-  extraRoots: readonly string[] = [],
-): Promise<string[]> => {
-  const found = new Set<string>(lane.worktrees ?? []);
-  const ours = (name: string) => name === lane.key || name.startsWith(`${lane.key}-`);
-  for (const root of new Set([lane.cwd ?? "", ...extraRoots].filter(Boolean))) {
-    const r = await run(["git", "-C", root, "worktree", "list", "--porcelain"]);
-    if (r.code !== 0) continue;
-    let path = "";
-    for (const line of r.out.split("\n")) {
-      if (line.startsWith("worktree ")) path = line.slice(9);
-      else if (
-        line.startsWith("branch ") &&
-        path !== root &&
-        (ours(line.split("/").pop() ?? "") || ours(path.split("/").pop() ?? ""))
-      )
-        found.add(path);
+export const claimDone = async (deps: FlowDeps, snapshot: Lane, evidence: string): Promise<string> =>
+  deps.registry.withLane(snapshot.key, async (current, save) => {
+    if (current?.status === "abandoned") return `REFUSED ${snapshot.key}: lane is already abandoned`;
+    const lane = current ?? snapshot;
+    const at = iso(deps.clock);
+    await save(withStatus(lane, "done-claimed", evidence, at, { claim: { at, evidence, emitted: false } }));
+    const ref = sessionOf(lane);
+    if (ref) {
+      const closesAt = new Date(deps.clock.now() + windowMs(deps)).toISOString().slice(11, 16);
+      await sendVerified(
+        runtimesOf(deps),
+        deps.clock,
+        ref,
+        `[LEAD] done claim recorded for ${lane.key}: this lane closes automatically at ${closesAt}Z (${deps.config.closeAfterMin} minutes) unless the lead objects with reasons. Stay idle until then; an objection arrives here as [LEAD] not done.`,
+      );
     }
-  }
-  return [...found];
-};
+    return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${evidence}`;
+  });
 
-export const unpushedWork = async (deps: FlowDeps, lane: Lane): Promise<string[]> => {
-  const exists = deps.exists ?? existsSync;
-  const reasons: string[] = [];
-  // A lane that works directly in its cwd has no worktree of its own, and discoverWorktrees only
-  // returns worktrees named after the lane key — so that lane used to be checked nowhere and its
-  // uncommitted changes passed the close. When the lane does have its own worktree its work is
-  // there, and cwd holds the human's checkout, which the lane must not be blocked on.
-  const owned = await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd]);
-  const roots = owned.length ? owned : [lane.cwd ?? deps.config.defaultCwd];
-  for (const wt of roots) {
-    if (!exists(wt)) continue;
-    // A fallback cwd that is not a git checkout has nothing to push; it must not be reported as unreadable
-    // git state, which would hide the real objection underneath it. A worktree the lane owns is always
-    // checked: if its git state cannot be read, that blocks the close (#42).
-    if (!owned.length) {
-      const inside = await deps.run(["git", "-C", wt, "rev-parse", "--is-inside-work-tree"]);
-      if (inside.code !== 0 || inside.out.trim() !== "true") continue;
-    }
-    const dirty = await deps.run(["git", "-C", wt, "status", "--porcelain", "--untracked-files=no"]);
-    const ahead = await deps.run(["git", "-C", wt, "rev-list", "--count", "HEAD", "--not", "--remotes"]);
-    if (dirty.code !== 0 || ahead.code !== 0) reasons.push(`unpushed work in ${wt} (git state unreadable)`);
-    else if (dirty.out.trim() || Number(ahead.out.trim()) > 0) reasons.push(`unpushed work in ${wt}`);
-  }
-  return reasons;
-};
+export const objectDone = async (deps: FlowDeps, snapshot: Lane, reasons: readonly string[]): Promise<string> =>
+  deps.registry.withLane(snapshot.key, async (current, save) => {
+    if (current?.status === "abandoned") return `REFUSED ${snapshot.key}: lane is already abandoned`;
+    const lane = current ?? snapshot;
+    const at = iso(deps.clock);
+    await save(withStatus(lane, "not-done", reasons.join("; "), at, { objection: { at, reasons } }));
+    const ref = sessionOf(lane);
+    if (ref)
+      await sendVerified(
+        runtimesOf(deps),
+        deps.clock,
+        ref,
+        `[LEAD] not done: ${reasons.join("; ")}; keep working, claim again when fixed`,
+      );
+    return `LANE_NOT_DONE ${lane.key} ${reasons.join("; ")}`;
+  });
 
 export const closeLane = async (
   deps: FlowDeps,
-  lane: Lane,
+  snapshot: Lane,
   note: string,
   lesson?: Pick<LessonInput, "rule" | "evidence">,
 ): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
   const exists = deps.exists ?? existsSync;
-  const checks = await checkDone(lane.done, deps.run, signalIo(deps, lane));
+  const checks = await checkDone(snapshot.done, deps.run, signalIo(deps, snapshot));
   const lines = checks.map((c) => `SIGNAL ${c.ok ? "OK " : "NOT"} ${c.signal} -> ${c.detail}`);
   if (checks.some((c) => !c.ok))
-    return { closed: false, lines: [...lines, `REFUSED ${lane.key}: a Done signal is not live`] };
-  // Cost is recorded on a best-effort basis: a failing hook is printed and never keeps a verified lane open.
-  try {
-    const cost = await new Supervision({ ...deps, stateDir: deps.config.stateDir }, deps.config.supervision).close(
-      lane,
-    );
-    if (cost) lines.push(`COST ${lane.key} tokens=${cost.tokens ?? "unknown"} costUsd=${cost.costUsd ?? "unknown"}`);
-  } catch (error) {
-    lines.push(`COST ${lane.key} not recorded: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  const cleanup: string[] = [];
-  const hook = deps.config.hooks.threadDone;
-  if (hook && lane.thread !== "none") {
-    const r = await deps.run(fill(hook, { thread: lane.thread, text: note, key: lane.key }));
-    cleanup.push(r.code === 0 ? "thread marked done" : `thread hook failed: ${r.err.slice(0, 160)}`);
-  }
-  const ref = sessionOf(lane);
-  if (ref) {
-    const procs = await laneProcesses(runtimesOf(deps), deps.run, ref);
-    const closed = await closeSession(deps, ref);
-    cleanup.push(closed);
-    if (!closed.endsWith("not closed")) cleanup.push(await stopLeftovers(deps.run, procs));
-  }
-  const root = lane.cwd ?? deps.config.defaultCwd;
-  const memory = await memoryDirtyLine(deps.run, deps.config.memoryAgentsDir, root, lane.key);
-  if (memory) lines.push(memory);
-  for (const wt of (await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd])).filter(exists)) {
-    const r = await deps.run(["git", "-C", root, "worktree", "remove", wt]);
-    cleanup.push(r.code === 0 ? `worktree ${wt} removed` : `worktree ${wt} kept: ${r.err.slice(0, 120)}`);
-  }
-  const at = iso(deps.clock);
-  const receipt = { checks, note, cleanup };
-  await deps.registry.write(withStatus(lane, "closed", note, at, { closedAt: at, receipt }));
-  // A host session is resumed by any read that names it, so one read between its close and this write (a launch's
-  // startup check) brings it back: close it once more now that every reader sees the lane closed.
-  if (ref && AGENT_SESSION_KINDS.has(ref.runtime)) await closeSession(deps, ref);
-  if (lesson) {
+    return { closed: false, lines: [...lines, `REFUSED ${snapshot.key}: a Done signal is not live`] };
+  return deps.registry.withLane(snapshot.key, async (current, save) => {
+    if (current?.status === "abandoned")
+      return { closed: false, lines: [...lines, `REFUSED ${snapshot.key}: lane is already abandoned`] };
+    const lane = snapshot;
+    // Cost is recorded on a best-effort basis: a failing hook is printed and never keeps a verified lane open.
     try {
-      const added = new Lessons(deps.config.stateDir).add({ ...lesson, lane: lane.key, cwd: root }, deps.clock.now());
-      lines.push(`LESSON ${added.id}`);
+      const cost = await new Supervision({ ...deps, stateDir: deps.config.stateDir }, deps.config.supervision).close(
+        lane,
+      );
+      if (cost) lines.push(`COST ${lane.key} tokens=${cost.tokens ?? "unknown"} costUsd=${cost.costUsd ?? "unknown"}`);
     } catch (error) {
-      // Lesson capture is optional; report failure without undoing a completed close.
-      lines.push(`LESSON_WARNING ${lane.key}: ${error instanceof Error ? error.message : String(error)}`);
+      lines.push(`COST ${lane.key} not recorded: ${error instanceof Error ? error.message : String(error)}`);
     }
-  }
-  return { closed: true, lines: [...lines, `CLOSED ${lane.key} ${JSON.stringify(receipt)}`] };
+    const cleanup: string[] = [];
+    const hook = deps.config.hooks.threadDone;
+    if (hook && lane.thread !== "none") {
+      const r = await deps.run(fill(hook, { thread: lane.thread, text: note, key: lane.key }));
+      cleanup.push(r.code === 0 ? "thread marked done" : `thread hook failed: ${r.err.slice(0, 160)}`);
+    }
+    const ref = sessionOf(lane);
+    if (ref) {
+      const procs = await laneProcesses(runtimesOf(deps), deps.run, ref);
+      const closed = await closeSession(deps, ref);
+      cleanup.push(closed);
+      if (!closed.endsWith("not closed")) cleanup.push(await stopLeftovers(deps.run, procs));
+    }
+    const root = lane.cwd ?? deps.config.defaultCwd;
+    const memory = await memoryDirtyLine(deps.run, deps.config.memoryAgentsDir, root, lane.key);
+    if (memory) lines.push(memory);
+    for (const wt of (await discoverWorktrees(lane, deps.run, [deps.config.defaultCwd])).filter(exists)) {
+      const r = await deps.run(["git", "-C", root, "worktree", "remove", wt]);
+      cleanup.push(r.code === 0 ? `worktree ${wt} removed` : `worktree ${wt} kept: ${r.err.slice(0, 120)}`);
+    }
+    const at = iso(deps.clock);
+    const receipt = { checks, note, cleanup };
+    await save(withStatus(lane, "closed", note, at, { closedAt: at, receipt }));
+    // A host session is resumed by any read that names it, so one read between its close and this write (a launch's
+    // startup check) brings it back: close it once more now that every reader sees the lane closed.
+    if (ref && AGENT_SESSION_KINDS.has(ref.runtime)) await closeSession(deps, ref);
+    if (lesson) {
+      try {
+        const added = new Lessons(deps.config.stateDir).add({ ...lesson, lane: lane.key, cwd: root }, deps.clock.now());
+        lines.push(`LESSON ${added.id}`);
+      } catch (error) {
+        // Lesson capture is optional; report failure without undoing a completed close.
+        lines.push(`LESSON_WARNING ${lane.key}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return { closed: true, lines: [...lines, `CLOSED ${lane.key} ${JSON.stringify(receipt)}`] };
+  });
 };
 
 /** Closes the lane's tab when it has one, else its session; a failed close is named in the receipt, never thrown. */
@@ -214,6 +174,7 @@ const settle = async (deps: FlowDeps, lane: ClaimedLane): Promise<string[]> => {
   await deps.registry.write(verified);
   const result = await closeLane(deps, verified, `Done: ${current.claim.evidence}`);
   if (!result.closed) {
+    if ((await deps.registry.read(lane.key))?.status === "abandoned") return [];
     const notLive = result.lines.filter((l) => l.startsWith("SIGNAL NOT"));
     return [await objectDone(deps, (await deps.registry.read(lane.key)) ?? verified, notLive)];
   }
@@ -230,13 +191,15 @@ export const watchTick = async (deps: FlowDeps, emit: (line: string) => void = (
   };
   for (const listed of await deps.registry.list()) {
     if (statusOf(listed) !== "done-claimed") continue;
-    let lane = await claimedLane(deps, listed.key);
+    const lane = await deps.registry.withLane(listed.key, async (current, save) => {
+      if (!current?.claim || statusOf(current) !== "done-claimed") return;
+      if (!current.claim.emitted) {
+        await save({ ...current, claim: { ...current.claim, emitted: true } });
+        say(`LANE_DONE_CLAIMED ${current.key} ${current.pane ?? "-"} ${current.claim.evidence}`);
+      }
+      return { ...current, claim: current.claim };
+    });
     if (!lane) continue;
-    if (!lane.claim.emitted) {
-      lane = { ...lane, claim: { ...lane.claim, emitted: true } };
-      await deps.registry.write(lane);
-      say(`LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${lane.claim.evidence}`);
-    }
     if (deps.clock.now() - Date.parse(lane.claim.at) < windowMs(deps)) continue;
     for (const verdict of await settle(deps, lane)) say(verdict);
   }
