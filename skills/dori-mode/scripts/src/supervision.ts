@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 
 import { Checkpoints } from "./checkpoints.ts";
 import { fill } from "./config.ts";
+import { type LaneUsage, withMeasured } from "./lane-usage.ts";
 import { Reports } from "./reports.ts";
 import type { Clock, Runner } from "./run.ts";
 import {
@@ -203,7 +204,7 @@ export class Supervision {
     return { enabled: true, state: this.reports.read(lane.key)?.state ?? "running", alerts: freshAlerts, usage, hung };
   }
 
-  async close(lane: SupervisedLane): Promise<UsageSnapshot | null> {
+  async close(lane: SupervisedLane, measured?: LaneUsage): Promise<UsageSnapshot | null> {
     if (!this.enabled(lane)) return null;
     // A close that already recorded its final reading (a retried or second close) returns it and runs no hook, so a
     // cost ledger gets each lane once. {closeKey} is the same on every attempt, for a ledger that dedupes on it.
@@ -216,7 +217,8 @@ export class Supervision {
           .findLast((entry) => entry.final === true)
       : undefined;
     if (recorded) return recorded;
-    const snapshot = await this.usage(lane, this.deps.clock.now(), false);
+    const reading = await this.usage(lane, this.deps.clock.now(), false);
+    const snapshot = measured ? withMeasured(reading, measured) : reading;
     if (this.options.recordCostArgv?.length && (snapshot.tokens !== null || snapshot.costUsd !== null)) {
       const result = await this.deps.run(
         fill(this.options.recordCostArgv, {

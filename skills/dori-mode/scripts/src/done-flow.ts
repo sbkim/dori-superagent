@@ -8,6 +8,7 @@ import { type ChosenRuntimes, type Clock, iso, type Runner, runtimesOf } from ".
 import { sendVerified } from "./sessions.ts";
 import { checkDone, type SignalIo } from "./signals.ts";
 import { laneProcesses, stopLeftovers } from "./lane-processes.ts";
+import { measureLane, usageReport } from "./lane-usage.ts";
 import { discoverWorktrees, unpushedWork } from "./lane-worktrees.ts";
 import { memoryDirtyLine } from "./memory-guard.ts";
 import { Supervision } from "./supervision.ts";
@@ -74,7 +75,7 @@ export const closeLane = async (
   snapshot: Lane,
   note: string,
   lesson?: Pick<LessonInput, "rule" | "evidence">,
-): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
+): Promise<{ readonly closed: boolean; readonly lines: string[]; readonly usage?: string }> => {
   const exists = deps.exists ?? existsSync;
   const checks = await checkDone(snapshot.done, deps.run, signalIo(deps, snapshot));
   const lines = checks.map((c) => `SIGNAL ${c.ok ? "OK " : "NOT"} ${c.signal} -> ${c.detail}`);
@@ -84,19 +85,25 @@ export const closeLane = async (
     if (current?.status === "abandoned")
       return { closed: false, lines: [...lines, `REFUSED ${snapshot.key}: lane is already abandoned`] };
     const lane = snapshot;
+    const measured = measureLane(deps.config.sessionsDir, lane, deps.config.defaultCwd);
+    const usage = usageReport(measured);
     // Cost is recorded on a best-effort basis: a failing hook is printed and never keeps a verified lane open.
     try {
       const cost = await new Supervision({ ...deps, stateDir: deps.config.stateDir }, deps.config.supervision).close(
         lane,
+        measured,
       );
       if (cost) lines.push(`COST ${lane.key} tokens=${cost.tokens ?? "unknown"} costUsd=${cost.costUsd ?? "unknown"}`);
     } catch (error) {
       lines.push(`COST ${lane.key} not recorded: ${error instanceof Error ? error.message : String(error)}`);
     }
+    lines.push(`USAGE ${lane.key} ${usage}`);
     const cleanup: string[] = [];
     const hook = deps.config.hooks.threadDone;
     if (hook && lane.thread !== "none") {
-      const r = await deps.run(fill(hook, { thread: lane.thread, text: note, key: lane.key }));
+      // The done report carries the usage line once it was measured; an unavailable reason stays in close's output.
+      const text = measured.ok ? `${note}\n${usage}` : note;
+      const r = await deps.run(fill(hook, { thread: lane.thread, text, key: lane.key }));
       cleanup.push(r.code === 0 ? "thread marked done" : `thread hook failed: ${r.err.slice(0, 160)}`);
     }
     const ref = sessionOf(lane);
@@ -128,7 +135,11 @@ export const closeLane = async (
         lines.push(`LESSON_WARNING ${lane.key}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    return { closed: true, lines: [...lines, `CLOSED ${lane.key} ${JSON.stringify(receipt)}`] };
+    return {
+      closed: true,
+      lines: [...lines, `CLOSED ${lane.key} ${JSON.stringify(receipt)}`],
+      ...(measured.ok ? { usage: `USAGE ${lane.key} ${usage}` } : {}),
+    };
   });
 };
 
@@ -179,7 +190,11 @@ const settle = async (deps: FlowDeps, lane: ClaimedLane): Promise<string[]> => {
     return [await objectDone(deps, (await deps.registry.read(lane.key)) ?? verified, notLive)];
   }
   const memory = result.lines.filter((l) => l.startsWith("MEMORY_"));
-  return [`LANE_CLOSED ${lane.key} ${result.lines.at(-1)?.split(" ").slice(2).join(" ") ?? ""}`, ...memory];
+  return [
+    `LANE_CLOSED ${lane.key} ${result.lines.at(-1)?.split(" ").slice(2).join(" ") ?? ""}`,
+    ...memory,
+    ...(result.usage ? [result.usage] : []),
+  ];
 };
 
 /** One watcher sweep. `emit` gets each line as it is decided; one held to the end of a long sweep can arrive stale. */
