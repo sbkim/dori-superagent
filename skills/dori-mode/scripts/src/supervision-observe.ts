@@ -5,6 +5,7 @@ import type { Checkpoints } from "./checkpoints.ts";
 import type { Lane } from "./registry.ts";
 import type { Reports } from "./reports.ts";
 import type { Runner } from "./run.ts";
+import type { UsageSummary } from "./usage-log.ts";
 
 export type BudgetLimits = {
   readonly wallMinutes?: number | null | undefined;
@@ -12,7 +13,18 @@ export type BudgetLimits = {
   readonly costUsd?: number | null | undefined;
 };
 export type Usage = { readonly tokens: number | null; readonly costUsd: number | null };
-export type UsageSnapshot = Usage & { readonly key: string; readonly at: string; readonly final?: true };
+export type UsageSnapshot = Usage & {
+  readonly key: string;
+  readonly at: string;
+  readonly final?: true;
+  /** A close's session-log usage (lane-usage.ts), or why it could not be read. */
+  readonly usage?: UsageSummary & {
+    readonly via: string;
+    readonly sessions: readonly string[];
+    readonly children: number;
+  };
+  readonly usageUnavailable?: string;
+};
 export type SupervisedLane = Lane & { readonly activityPaths?: readonly string[]; readonly budget?: BudgetLimits };
 export type SupervisionOptions = {
   readonly hungAfterMinutes?: number;

@@ -73,6 +73,15 @@ How the session id is found for a pane, in order:
 
 The id from step 1 is the session the agent was launched with. If someone switches sessions inside the agent, only steps 2 and 3 notice.
 
+For usage (`dori close`, `dori usage`), a lane's own logs are found in the session dir of its `cwd` (`defaultCwd` when it has none):
+
+1. the `session` id above, or an omo-host lane's own session id, when that file exists;
+2. otherwise every session started between the lane's launch and its close whose first user message is the launch prompt naming the lane (`You are the <key> lane`), the same rule `launch` uses to find the lane's goal. A lane launched in the same cwd at the same time never matches, which a pane label or the launch time alone would.
+
+Task children (omo `task`) keep their own logs under `<agent dir>/projects/*/senpi-task/children/<task>/sessions/<task>/`, the agent dir being the parent of `sessionsDir`. The first line of each names its root session (`spawnedBy.rootSessionId`), so a lane counts every child it spawned, nested ones included. A lane whose logs cannot be found is `unavailable` with the reason, never zero.
+
+Two gaps are known. An adopted lane's `openedAt` is when it was adopted, so without a `session` id its launch session is not found (unavailable), and with one its own log counts calls from before the adoption. Child logs written before omo recorded `spawnedBy` (before December 2026) cannot be linked, so older lanes count only their own session.
+
 When the owner writes in a closed lane's thread, reopen its recorded session in a new tab, set its monitors again, and keep replying there.
 
 ## Messaging a session

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 
 import { sessionDirFor, sessionFileStart } from "./session-id.ts";
@@ -37,6 +37,31 @@ const readText = (path: string): string | undefined => {
   }
 };
 
+/** The first `bytes` of a file; undefined when it cannot be read. Session logs run to tens of MB. */
+export const readHead = (path: string, bytes: number): string | undefined => {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return undefined;
+  }
+  try {
+    const head = Buffer.alloc(bytes);
+    return head.subarray(0, readSync(fd, head, 0, bytes, 0)).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+};
+
+// The launch prompt is the first user message, near the top; a head that cuts it off is read again, larger, then whole.
+const launchText = (path: string): string => {
+  for (const bytes of [64 * 1024, 1024 * 1024]) {
+    const text = firstUserText(readHead(path, bytes) ?? "");
+    if (text) return text;
+  }
+  return firstUserText(readText(path) ?? "");
+};
+
 /**
  * Whether `marker`, the agent's status text while a goal is active (omo: `Pursuing goal`), shows in the screen's footer.
  * The status line shares its row with other extensions' status text, so the marker is matched in the last lines, never
@@ -51,28 +76,52 @@ export const goalShown = (screen: string, marker: string): boolean =>
     .join("\n")
     .includes(marker);
 
-/** The goal status of the omo session started for lane `key` in `cwd` at or after `since`; undefined with no goal. */
-export const laneGoalStatus = (sessionsDir: string, cwd: string, key: string, since: number): string | undefined => {
+export type LaneSession = { readonly id: string; readonly at: number; readonly path: string };
+
+/**
+ * The omo sessions started for lane `key` in `cwd` between `since` and `until`, oldest first; undefined when `cwd` has no
+ * session store (another agent, or omo has not written the session yet). Only a file's head is read for the prompt.
+ */
+export const laneSessions = (
+  sessionsDir: string,
+  cwd: string,
+  key: string,
+  since: number,
+  until = Number.POSITIVE_INFINITY,
+): LaneSession[] | undefined => {
   const dir = sessionDirFor(sessionsDir, cwd);
   let names: string[];
   try {
     names = readdirSync(dir);
   } catch {
-    return undefined; // no omo session store for this cwd: another agent, or omo has not written the session yet
+    return undefined;
   }
   const lane = `You are the ${key} lane`;
-  for (const name of names) {
-    const session = sessionFileStart(name);
-    if (!session || session.at < since - CLOCK_SLACK_MS) continue;
-    if (!firstUserText(readText(join(dir, name)) ?? "").includes(lane)) continue;
-    const record = readText(join(dir, "extensions", "goal", `${encodeURIComponent(session.id)}.json`));
-    if (record === undefined) return undefined;
-    try {
-      const status = (JSON.parse(record) as { goal?: { status?: unknown } | null }).goal?.status;
-      return typeof status === "string" ? status : undefined;
-    } catch {
-      return undefined; // a record caught mid-write reads as no goal here; the next check reads it again
-    }
+  return names
+    .flatMap((name) => {
+      const session = sessionFileStart(name);
+      if (!session || session.at < since - CLOCK_SLACK_MS || session.at > until) return [];
+      const path = join(dir, name);
+      return launchText(path).includes(lane) ? [{ ...session, path }] : [];
+    })
+    .sort((a, b) => a.at - b.at);
+};
+
+/**
+ * The goal status of the omo session started for lane `key` in `cwd` at or after `since`, the newest when a launch was
+ * retried; undefined with no goal.
+ */
+export const laneGoalStatus = (sessionsDir: string, cwd: string, key: string, since: number): string | undefined => {
+  const session = laneSessions(sessionsDir, cwd, key, since)?.at(-1);
+  if (!session) return undefined;
+  const record = readText(
+    join(sessionDirFor(sessionsDir, cwd), "extensions", "goal", `${encodeURIComponent(session.id)}.json`),
+  );
+  if (record === undefined) return undefined;
+  try {
+    const status = (JSON.parse(record) as { goal?: { status?: unknown } | null }).goal?.status;
+    return typeof status === "string" ? status : undefined;
+  } catch {
+    return undefined; // a record caught mid-write reads as no goal here; the next check reads it again
   }
-  return undefined;
 };
