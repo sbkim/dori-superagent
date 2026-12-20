@@ -30,12 +30,16 @@ export const writeMain = (
 /** A task child under omo's agent dir (the parent of sessionsDir), spawned from session `root`. */
 export const writeChild = (
   agentDir: string,
-  options: { readonly root?: string; readonly task?: string } = {},
+  options: { readonly root?: string; readonly parent?: string; readonly task?: string } = {},
 ): string => {
   const task = options.task ?? "st_1";
   const path = join(agentDir, "projects", "demo-0001", "senpi-task", "children", task, "sessions", task);
   mkdirSync(path, { recursive: true });
   const file = join(path, `2026-01-01T12-01-00.000Z_${CHILD_ID.slice(0, -1)}${task.length}.jsonl`);
-  writeFileSync(file, fixture("child").replaceAll(MAIN_ID, options.root ?? MAIN_ID));
+  const text = fixture("child").replace(
+    `"parentSessionId":"${MAIN_ID}"`,
+    `"parentSessionId":"${options.parent ?? MAIN_ID}"`,
+  );
+  writeFileSync(file, text.replaceAll(MAIN_ID, options.root ?? MAIN_ID));
   return file;
 };

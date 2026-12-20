@@ -1,11 +1,13 @@
 /** dori usage: read-only lane usage from omo session logs, one lane or every lane active in a period. */
 import { type Command, die } from "./cli-context.ts";
 import { type LaneUsage, measureLane, usageReport } from "./lane-usage.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { isTerminalStatus, type Lane, statusOf } from "./registry.ts";
 import { dollars, kilo, mergeUsage, type UsageSummary } from "./usage-log.ts";
 
 const NOTE = "※ 환산 비용은 세션 로그의 정가 기준이며 구독 청구액이 아닙니다.";
 const PERIOD = /^(\d+(?:\.\d+)?)(m|h|d)$/;
+// A date is UTC midnight; a time needs its offset, so the cutoff never depends on the host's time zone.
+const DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/;
 const UNIT_MS: Readonly<Record<string, number>> = { m: 60_000, h: 3_600_000, d: 86_400_000 };
 
 const count = (n: number): string => n.toLocaleString("en-US");
@@ -45,8 +47,12 @@ const sessionRow = (name: string, calls: number, cacheRead: number, costUsd: num
   dollars(costUsd),
 ];
 
-const measure = (lane: Lane, cli: Parameters<Command>[0]): LaneUsage =>
-  measureLane(cli.config.sessionsDir, lane, cli.config.defaultCwd);
+const measure = (lane: Lane, cli: Parameters<Command>[0], since?: number): LaneUsage =>
+  measureLane(cli.config.sessionsDir, lane, cli.config.defaultCwd, since);
+
+/** When the lane ended: its close, or the last status change of an abandoned one (abandon sets no closedAt). */
+const endedAt = (lane: Lane): string | undefined =>
+  lane.closedAt ?? (isTerminalStatus(statusOf(lane)) ? lane.history?.at(-1)?.at : undefined);
 
 const oneLane = (lane: Lane, usage: LaneUsage): string[] => {
   if (!usage.ok) return [`${lane.key} (${statusOf(lane)})`, usageReport(usage)];
@@ -74,21 +80,32 @@ const oneLane = (lane: Lane, usage: LaneUsage): string[] => {
 
 const sinceMs = (value: string, now: number): number => {
   const period = PERIOD.exec(value);
-  const at = period ? now - Number(period[1]) * (UNIT_MS[period[2] ?? ""] ?? 0) : Date.parse(value);
-  return Number.isNaN(at) ? die(`--since must be a period such as 90m, 24h or 7d, or a date: ${value}`) : at;
+  const at = period
+    ? now - Number(period[1]) * (UNIT_MS[period[2] ?? ""] ?? 0)
+    : DATE.test(value)
+      ? Date.parse(value)
+      : Number.NaN;
+  return Number.isNaN(at)
+    ? die(
+        `--since must be a period such as 90m, 24h or 7d, or a date such as 2026-12-20 or 2026-12-20T09:00Z: ${value}`,
+      )
+    : at;
 };
 
 const lanesSince = async (cli: Parameters<Command>[0], since: string): Promise<string[]> => {
   const now = cli.deps.clock.now();
   const cutoff = sinceMs(since, now);
   const lanes = (await cli.deps.registry.list())
-    .filter((lane) => !lane.closedAt || Date.parse(lane.closedAt) >= cutoff)
+    .filter((lane) => {
+      const ended = endedAt(lane);
+      return ended === undefined || Date.parse(ended) >= cutoff;
+    })
     .sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
-  const measured = lanes.map((lane) => ({ lane, usage: measure(lane, cli) }));
+  const measured = lanes.map((lane) => ({ lane, usage: measure(lane, cli, cutoff) }));
   const known = measured.flatMap(({ usage }) => (usage.ok ? [usage.total] : []));
   const total = mergeUsage(known);
   return [
-    `lanes active since ${new Date(cutoff).toISOString()} (${since}): ${lanes.length}, ${known.length} measured`,
+    `calls since ${new Date(cutoff).toISOString()} (${since}), lanes active then: ${lanes.length}, ${known.length} measured`,
     "",
     ...table("llrrrl", [
       ["lane", "status", "calls", "avgCacheRead", "cost", "models"],

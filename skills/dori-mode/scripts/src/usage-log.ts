@@ -62,7 +62,8 @@ const summary = (
   };
 };
 
-export const summarizeSession = (jsonl: string): UsageSummary => {
+/** `since` (ms) counts only the entries written at or after it: the usage of a period, not of the whole session. */
+export const summarizeSession = (jsonl: string, since = Number.NEGATIVE_INFINITY): UsageSummary => {
   const byModel: Record<string, ModelUsage> = {};
   let model = "unknown";
   let maxContext = 0;
@@ -76,11 +77,12 @@ export const summarizeSession = (jsonl: string): UsageSummary => {
       continue; // a blank line, or the last line while omo is still writing it
     }
     if (typeof entry !== "object" || entry === null) continue;
+    if (entry.type === "model_change" && typeof entry.modelId === "string") model = entry.modelId;
     if (typeof entry.timestamp === "string") {
+      if (Date.parse(entry.timestamp) < since) continue;
       startedAt ??= entry.timestamp;
       endedAt = entry.timestamp;
     }
-    if (entry.type === "model_change" && typeof entry.modelId === "string") model = entry.modelId;
     const usage = entry.type === "message" ? entry.message?.usage : undefined;
     if (typeof usage !== "object" || usage === null) continue;
     const name = typeof entry.message?.model === "string" ? entry.message.model : model;
@@ -92,6 +94,8 @@ export const summarizeSession = (jsonl: string): UsageSummary => {
       cacheWrite: count(usage["cacheWrite"]),
       costUsd: count((usage["cost"] as { total?: unknown } | undefined)?.total),
     };
+    // An aborted or failed request is logged with all zeros; it re-read nothing and costs nothing.
+    if (!(call.input || call.output || call.cacheRead || call.cacheWrite || call.costUsd)) continue;
     byModel[name] = add(byModel[name] ?? ZERO, call);
     const context = count((usage["contextUsage"] as { input?: unknown } | undefined)?.input);
     maxContext = Math.max(maxContext, context || call.input + call.cacheRead + call.cacheWrite);

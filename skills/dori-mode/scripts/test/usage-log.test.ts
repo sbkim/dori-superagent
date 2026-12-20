@@ -33,6 +33,25 @@ test("contextUsage, when the log has it, is the context size", () => {
   expect(summarizeSession(fixture("child")).maxContext).toBe(41003);
 });
 
+test("a cutoff counts only the calls made at or after it", () => {
+  const summary = summarizeSession(fixture("main"), Date.parse("2026-01-01T12:00:15Z"));
+  expect(summary).toMatchObject({ calls: 2, cacheRead: 48000, startedAt: "2026-01-01T12:00:20.000Z" });
+  expect(summary.costUsd).toBeCloseTo(2.5, 9);
+});
+
+test("an aborted call with no tokens and no cost is not a call", () => {
+  const aborted = JSON.stringify({
+    type: "message",
+    timestamp: "2026-01-01T12:00:40.000Z",
+    message: {
+      role: "assistant",
+      model: "gpt-x",
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } },
+    },
+  });
+  expect(summarizeSession(`${fixture("main")}${aborted}\n`)).toMatchObject({ calls: 3, avgCacheRead: 19000 });
+});
+
 test("an empty or unreadable log is zero calls, not an error", () => {
   expect(summarizeSession("not json\n\n")).toMatchObject({ calls: 0, costUsd: 0, startedAt: null, endedAt: null });
 });

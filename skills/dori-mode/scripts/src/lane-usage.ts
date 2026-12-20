@@ -1,8 +1,8 @@
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { AGENT_SESSION_KINDS } from "../../../../src/runtime/types.ts";
-import { laneSessions } from "./goal-record.ts";
+import { laneSessions, readHead } from "./goal-record.ts";
 import type { Lane } from "./registry.ts";
 import { sessionDirFor, sessionFileStart } from "./session-id.ts";
 import type { UsageSnapshot } from "./supervision-observe.ts";
@@ -42,19 +42,11 @@ const entries = (dir: string): string[] => {
 };
 
 const rootOf = (path: string): unknown => {
-  const fd = openSync(path, "r");
   try {
-    const head = Buffer.alloc(HEADER_BYTES);
-    const line =
-      head
-        .subarray(0, readSync(fd, head, 0, HEADER_BYTES, 0))
-        .toString("utf8")
-        .split("\n")[0] ?? "";
+    const line = readHead(path, HEADER_BYTES)?.split("\n")[0] ?? "";
     return (JSON.parse(line) as { spawnedBy?: { rootSessionId?: unknown } }).spawnedBy?.rootSessionId;
   } catch {
     return undefined; // a log still being created has no complete first line yet
-  } finally {
-    closeSync(fd);
   }
 };
 
@@ -68,8 +60,9 @@ const childLogs = (agentDir: string, roots: ReadonlySet<string>, since: number):
       for (const sub of entries(sessions))
         for (const name of entries(join(sessions, sub))) {
           const path = join(sessions, sub, name);
-          // A child last written before the lane opened cannot be one of its tasks; this skips reading old logs.
-          if (!name.endsWith(".jsonl") || statSync(path).mtimeMs < since) continue;
+          // A child last written before the lane opened (or the period began) holds none of its calls; a log removed
+          // since the directory was listed has no mtime and is skipped too.
+          if (!name.endsWith(".jsonl") || (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) < since) continue;
           const root = rootOf(path);
           if (typeof root === "string" && roots.has(root)) out.push(path);
         }
@@ -93,21 +86,30 @@ const mainSessions = (
   if (id !== undefined && named) return { via: "session-id", paths: [{ id, path: join(dir, named) }] };
   const since = Date.parse(lane.openedAt);
   const until = lane.closedAt ? Date.parse(lane.closedAt) : Number.POSITIVE_INFINITY;
-  const found = laneSessions(sessionsDir, cwd, lane.key, since)?.filter((s) => s.at <= until);
+  const found = laneSessions(sessionsDir, cwd, lane.key, since, until);
   if (found === undefined) return `no omo session store for ${cwd}`;
   if (!found.length) return `no session in ${dir} names lane ${lane.key} since ${lane.openedAt}`;
   return { via: "launch-prompt", paths: found };
 };
 
-/** The lane's usage from its omo session logs, or why it cannot be read. Never throws: close must not stop on it. */
-export const measureLane = (sessionsDir: string, lane: UsageLane, defaultCwd: string): LaneUsage => {
+/**
+ * The lane's usage from its omo session logs, or why it cannot be read; with `since` (ms), only the calls made at or
+ * after it. Never throws: close must not stop on it.
+ */
+export const measureLane = (
+  sessionsDir: string,
+  lane: UsageLane,
+  defaultCwd: string,
+  since = Number.NEGATIVE_INFINITY,
+): LaneUsage => {
   try {
     const found = mainSessions(sessionsDir, lane, lane.cwd ?? defaultCwd);
     if (typeof found === "string") return { ok: false, unavailable: found };
     const sessions = found.paths.map((s) => s.id);
-    const main = mergeUsage(found.paths.map((s) => summarizeSession(readFileSync(s.path, "utf8"))));
-    const children = childLogs(dirname(sessionsDir), new Set(sessions), Date.parse(lane.openedAt));
-    const total = mergeUsage([main, ...children.map((path) => summarizeSession(readFileSync(path, "utf8")))]);
+    const read = (path: string) => summarizeSession(readFileSync(path, "utf8"), since);
+    const main = mergeUsage(found.paths.map((s) => read(s.path)));
+    const children = childLogs(dirname(sessionsDir), new Set(sessions), Math.max(Date.parse(lane.openedAt), since));
+    const total = mergeUsage([main, ...children.map(read)]);
     return { ok: true, via: found.via, sessions, children: children.length, main, total };
   } catch (error) {
     return {

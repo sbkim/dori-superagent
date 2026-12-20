@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 
 import { measureLane } from "../src/lane-usage.ts";
@@ -41,6 +41,50 @@ test("a session id the registry recorded is used even when the first message nam
     writeMain(sessionsDir, CWD, { key: "renamed" });
     const usage = measured(sessionsDir, { session: MAIN_ID });
     expect(usage).toMatchObject({ ok: true, via: "session-id", sessions: [MAIN_ID], children: 0 });
+  } finally {
+    state.done();
+  }
+});
+
+test("an omo-host lane's own session id is used without a launch-prompt match", () => {
+  const state = withState();
+  try {
+    const sessionsDir = join(state.dir, "sessions");
+    writeMain(sessionsDir, CWD, { key: "renamed" });
+    expect(measured(sessionsDir, { sessionRef: { runtime: "omo-host", id: MAIN_ID } })).toMatchObject({
+      ok: true,
+      via: "session-id",
+    });
+  } finally {
+    state.done();
+  }
+});
+
+test("a session started after the lane closed, and a child last written before it opened, are not the lane's", () => {
+  const state = withState();
+  try {
+    const sessionsDir = join(state.dir, "sessions");
+    writeMain(sessionsDir, CWD);
+    writeMain(sessionsDir, CWD, { id: "0e000000-0000-4000-8000-000000000005", stamp: "2026-01-01T13-00-00-000Z" });
+    const stale = writeChild(state.dir);
+    utimesSync(stale, new Date("2025-12-31T00:00:00Z"), new Date("2025-12-31T00:00:00Z"));
+    const usage = measured(sessionsDir, { closedAt: "2026-01-01T12:30:00.000Z" });
+    expect(usage).toMatchObject({ ok: true, sessions: [MAIN_ID], children: 0 });
+  } finally {
+    state.done();
+  }
+});
+
+test("a nested child counts by its root session, and a cutoff counts only the calls after it", () => {
+  const state = withState();
+  try {
+    const sessionsDir = join(state.dir, "sessions");
+    writeMain(sessionsDir, CWD);
+    writeChild(state.dir, { parent: "0f000000-0000-4000-8000-000000000006", task: "st_9" });
+    expect(measured(sessionsDir)).toMatchObject({ ok: true, children: 1, total: { calls: 5 } });
+    const since = Date.parse("2026-01-01T12:00:15Z");
+    const clipped = measureLane(sessionsDir, lane, "/home/test", since);
+    expect(clipped).toMatchObject({ ok: true, total: { calls: 4, cacheRead: 88000 } });
   } finally {
     state.done();
   }

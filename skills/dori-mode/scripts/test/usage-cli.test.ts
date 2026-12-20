@@ -25,7 +25,9 @@ const home = async () => {
     openedAt: "2026-01-01T11:59:58.000Z",
   };
   await registry.write({ ...lane, status: "closed" as const, closedAt: new Date().toISOString() });
-  await registry.write({ ...lane, key: "old-lane", closedAt: "2026-01-02T00:00:00.000Z" });
+  await registry.write({ ...lane, key: "old-lane", closedAt: "2025-12-31T00:00:00.000Z" });
+  const abandoned = { at: "2025-12-31T00:00:00.000Z", status: "abandoned" as const, note: "startup failed" };
+  await registry.write({ ...lane, key: "gone-lane", status: "abandoned" as const, history: [abandoned] });
   await registry.write({ ...lane, key: "lost-lane", cwd: "/repo/gone" });
   writeMain(sessionsDir, lane.cwd);
   writeChild(join(state.dir, "agent"));
@@ -51,15 +53,16 @@ test("dori usage <key> prints the lane's totals, a table per model and per sessi
   }
 });
 
-test("dori usage --since lists the lanes active in the window with their totals", async () => {
+test("dori usage --since counts the calls made in the period, for the lanes active in it", async () => {
   const { state, command } = await home();
   try {
-    const r = await command("--since", "24h");
+    const r = await command("--since", "2026-01-01T12:00:15Z");
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/^demo-lane\s+closed\s+5\s+19K\s+\$3\.30\s+gpt-x, claude-y$/m);
+    expect(r.out).toMatch(/^demo-lane\s+closed\s+4\s+22K\s+\$2\.80\s+gpt-x, claude-y$/m);
     expect(r.out).toMatch(/^lost-lane\s+working\s+-\s+-\s+-\s+unavailable: no omo session store for \/repo\/gone$/m);
     expect(r.out).not.toContain("old-lane");
-    expect(r.out).toMatch(/^total\s+5\s+19K\s+\$3\.30/m);
+    expect(r.out).not.toContain("gone-lane");
+    expect(r.out).toMatch(/^total\s+4\s+22K\s+\$2\.80/m);
     expect(r.out).toContain(NOTE);
   } finally {
     state.done();
@@ -70,6 +73,7 @@ test("dori usage refuses a bad period, an unknown lane, and no target", async ()
   const { state, command } = await home();
   try {
     expect(await command("--since", "soon")).toMatchObject({ code: 1, err: expect.stringContaining("--since") });
+    expect(await command("--since", "90")).toMatchObject({ code: 1, err: expect.stringContaining("--since") });
     expect(await command("nope")).toMatchObject({ code: 1, err: 'no registered lane "nope"' });
     expect((await command()).code).toBe(1);
   } finally {

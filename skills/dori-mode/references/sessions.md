@@ -80,6 +80,8 @@ For usage (`dori close`, `dori usage`), a lane's own logs are found in the sessi
 
 Task children (omo `task`) keep their own logs under `<agent dir>/projects/*/senpi-task/children/<task>/sessions/<task>/`, the agent dir being the parent of `sessionsDir`. The first line of each names its root session (`spawnedBy.rootSessionId`), so a lane counts every child it spawned, nested ones included. A lane whose logs cannot be found is `unavailable` with the reason, never zero.
 
+Two gaps are known. An adopted lane's `openedAt` is when it was adopted, so without a `session` id its launch session is not found (unavailable), and with one its own log counts calls from before the adoption. Child logs written before omo recorded `spawnedBy` (before December 2026) cannot be linked, so older lanes count only their own session.
+
 When the owner writes in a closed lane's thread, reopen its recorded session in a new tab, set its monitors again, and keep replying there.
 
 ## Messaging a session
