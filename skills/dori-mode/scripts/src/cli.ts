@@ -6,6 +6,7 @@ import { journalCommands, journalErrors } from "./cli-journal.ts";
 import { laneCommands } from "./cli-lanes.ts";
 import { messengerCommands, messengerErrors } from "./cli-messenger.ts";
 import { opsCommands } from "./cli-ops.ts";
+import { usageCommands } from "./cli-usage.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { HeavyAdmissionError } from "./heavy-lock.ts";
@@ -41,6 +42,8 @@ const USAGE = `dori <command> [options]
   worklog list [--open]                items as JSON; <stateDir>/worklog.md holds the same for reading
   close  <key> [--note TEXT] [--lesson TEXT] [--evidence PATH]
                                        close now (Done signals must read back live); an optional lesson never blocks it
+  usage  <key> | --since 90m|24h|7d|DATE
+                                       read-only: calls, cache read per call and list-price cost from omo session logs, by model and lane
   abandon <key> --reason TEXT          end an unfinished lane without checking Done, marking its thread done, or removing its worktree
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status
@@ -106,6 +109,7 @@ const flags = parseArgs({
     socket: { type: "boolean" },
     markdown: { type: "boolean" },
     "allow-duplicate": { type: "boolean" },
+    since: { type: "string" },
   },
 });
 
@@ -114,6 +118,7 @@ const commands: Readonly<Record<string, Command>> = {
   ...laneCommands,
   ...opsCommands,
   ...messengerCommands,
+  ...usageCommands,
 };
 const handler = Object.hasOwn(commands, command) ? commands[command] : undefined;
 

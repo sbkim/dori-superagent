@@ -34,7 +34,7 @@ Needs: bun 1.3+, herdr or hc, git, and the GitHub CLI (`gh`) for `merged`/`close
 | `goalMarker` | `Pursuing goal` | `launch`: the agent's status text while a goal is active, for agents without omo's goal record; empty turns the goal check off, and a value that is not a string uses the default |
 | `startupWaitSeconds` | 180 | `launch`: how long after the start it waits for the agent's ready status and goal; raise it on a slow host. A value that is not a nonnegative number uses the default |
 | `sendDedupeSeconds` | 120 | `send`: how long a repeat of the same message is skipped; `0` turns that off. A value that is not a nonnegative number uses the default |
-| `sessionsDir` | `~/.omo/agent/sessions` | session-id lookup; `close` reads lane usage from it, and task children from its parent's `projects/` (see `sessions.md`) |
+| `sessionsDir` | `~/.omo/agent/sessions` | session-id lookup; `close` and `usage` read lane usage from it, and task children from its parent's `projects/` (see `sessions.md`) |
 | `memoryAgentsDir` | `~/.omo/memory/agents` | `close`: the per-project memory repos it reads for `MEMORY_DIRTY` |
 | `nudgeAfterMin`, `postAfterMin` | 15, 20 | `freshness` |
 | `closeAfterMin` | 5 | `watch` |
@@ -128,6 +128,9 @@ The two halves of the done flow. Both message the lane's pane and check that Ent
 Closes a lane now. Refuses (exit 2) unless every `Done =` signal reads back live. On success it marks the thread done through `hooks.threadDone`, closes the tab, and removes the lane's worktrees with a plain `git worktree remove`, which refuses a dirty worktree. Processes the lane left running after its pane closed are stopped by exact pid, but only when this host proves they are the lane's: the session's root process carries its id (`HERDR_PANE_ID`, `HC_TERMINAL_ID`), or on hc the foreground process `hc get` names runs under that root and carries it (macOS shows no environment for the `/bin/zsh` an hc lane starts in). Otherwise the receipt says `lane processes not checked: <why>` and nothing is signalled, as for a session on another host.
 
 It also prints the lane's usage from its omo session logs as one line, `USAGE <key> 사용량: N호출, 평균 대화 XK, 환산 $Y (<model> N호출 $Y, ...)`: calls, cache read per call (the conversation each call re-reads), and the list-price cost omo records, by model. When the logs cannot be found the line is `USAGE <key> 사용량: unavailable: <reason>`. A measured line is added to the `hooks.threadDone` text after the note and to the `LANE_CLOSED` lines `dori watch` prints; an unavailable reason is not.
+
+### `dori usage <key>` / `dori usage --since 90m|24h|7d|DATE`
+Read-only. With a key, any lane in the registry, closed or not: the usage line, a table per model (calls, input, output, cacheRead, cacheWrite, cache read per call, cost), the lane's own session against its task children, the first and last log times and the largest context. With `--since`, every lane open in the period (not closed, or closed after its start), one row each with its whole-lane totals, then the period's total and a table per model. Costs are omo's list-price conversion of the logs, not what a subscription bills; the output says so.
 
 ### `dori abandon <key> --reason TEXT`
 Ends an unfinished lane, such as one whose startup failed or whose pane disappeared. The lead supplies one nonempty reason. If the session still exists, Dori closes it; if the runtime cannot confirm it is gone or close it, the command refuses. On success it records `abandoned` and the reason without evaluating Done signals, running `hooks.threadDone`, or removing worktrees. Abandoned lanes are no longer open and cannot claim Done.
